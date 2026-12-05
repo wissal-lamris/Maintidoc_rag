@@ -134,6 +134,20 @@ streamlit run streamlit_app.py       # terminal 2 : l'interface
 Scripts de test : `test_extraction`, `test_search`, `test_clip`, `describe_images`, `ask` (RAG simple)
 et `ask_agent` (agent), à lancer avec `python -m scripts.<nom>`.
 
+## Captures d'écran
+
+**1. Page d'accueil.** Les technologies utilisées, le nombre de passages, tableaux et images dans la base, la liste des documents indexés et des questions suggérées.
+
+![Page d'accueil](docs/screenshots/01_accueil.png)
+
+**2. Deux questions dans un même message**, avec le document `02_notice_constructeur_pompe_HM-160.pdf` sélectionné. L'agent répond au débit nominal (160 m³/h) et indique que la périodicité du graissage ne figure pas dans ce document, au lieu de l'inventer.
+
+![Réponse sur le débit nominal](docs/screenshots/02_reponse_debit.png)
+
+**3. Le raisonnement de l'agent pour cette question.** Il lance deux recherches `chercher_texte`, une par sous-question, puis Qwen rédige la réponse à partir des extraits trouvés.
+
+![Raisonnement de l'agent](docs/screenshots/03_raisonnement.png)
+
 ## L'agent
 
 | Point de la consigne | Mise en œuvre |
