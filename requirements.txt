@@ -14,3 +14,9 @@ fastapi
 uvicorn
 python-multipart
 requests
+# Étape 3 : workflow, serveur et client MCP, tests
+langgraph
+mcp==1.30.0
+pytest
+httpx
+reportlab

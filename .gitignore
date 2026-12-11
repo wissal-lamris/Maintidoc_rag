@@ -6,3 +6,6 @@ data/images/*/
 .hf_cache/
 *.zip
 data/uploads/
+data/maintenance.db
+data/maintenance_test.db
+.pytest_cache/
