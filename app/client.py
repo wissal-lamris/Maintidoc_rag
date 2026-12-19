@@ -18,6 +18,9 @@ def _call(method: str, path: str, timeout: float = 30, **kwargs):
         response = requests.request(method, f"{API_URL}{path}", timeout=(5, timeout), **kwargs)
     except requests.ConnectionError as e:
         raise APIError(f"L'API ne répond pas sur {API_URL}. Lancez-la avec : uvicorn api:app --port 8000") from e
+    except requests.Timeout as e:
+        raise APIError("L'API met trop de temps à répondre (premier chargement des modèles ou Qwen occupé). "
+                       "Patientez un peu, puis rechargez la page.") from e
     if response.status_code >= 400:
         try:
             detail = response.json().get("detail", response.text)
@@ -32,7 +35,8 @@ def sante() -> dict:
 
 
 def documents() -> dict:
-    return _call("GET", "/documents")
+    # Le premier appel charge les bibliothèques et le modèle BGE-M3 côté API : il peut être long
+    return _call("GET", "/documents", timeout=180)
 
 
 def indexer(nom: str, contenu: bytes) -> dict:
@@ -49,6 +53,32 @@ def poser_question(question: str, historique: list[dict], document: str | None =
     files = {"photo": (photo[0], photo[1])} if photo else None
     data = {"question": question, "historique": json.dumps(historique), "document": document or ""}
     return _call("POST", "/questions", timeout=QUESTION_TIMEOUT, data=data, files=files)
+
+
+# ---------- Étape 3 : assistant (workflow LangGraph) et approbation des tickets ----------
+def assistant(question: str, historique: list[dict], cle: str, document: str | None = None,
+              photo: tuple[str, bytes] | None = None) -> dict:
+    files = {"photo": (photo[0], photo[1])} if photo else None
+    data = {"question": question, "historique": json.dumps(historique), "document": document or ""}
+    return _call("POST", "/assistant", timeout=QUESTION_TIMEOUT, data=data, files=files,
+                 headers={"X-API-Key": cle})
+
+
+def approuver(thread_id: str, approuve: bool, cle: str, titre: str = "", description: str = "") -> dict:
+    data = {"thread_id": thread_id, "approuve": str(approuve).lower(), "titre": titre, "description": description}
+    return _call("POST", "/assistant/approbation", timeout=QUESTION_TIMEOUT, data=data,
+                 headers={"X-API-Key": cle})
+
+
+def ticket_pdf(ticket_id: str, cle: str) -> bytes:
+    """Fiche PDF d'un ticket (octets du fichier)."""
+    try:
+        r = requests.get(f"{API_URL}/tickets/{ticket_id}/pdf", headers={"X-API-Key": cle}, timeout=(5, 60))
+    except requests.RequestException as e:
+        raise APIError(f"L'API ne répond pas sur {API_URL}.") from e
+    if r.status_code >= 400:
+        raise APIError(f"Erreur de l'API ({r.status_code}) : impossible de générer le PDF.")
+    return r.content
 
 
 def url_fichier(chemin: str) -> str:

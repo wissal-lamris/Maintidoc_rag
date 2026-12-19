@@ -1,8 +1,17 @@
-# MaintiDoc — RAG agentique multimodal (partie 1)
+# MaintiDoc — Assistant documentaire de maintenance, multimodal et agentique
 
 Projet intégrateur « IA générative multimodale et agentique » (EMSI).
 L'application répond à des questions sur un PDF technique (texte, tableaux et images),
 en s'appuyant uniquement sur le contenu du document, avec des modèles open source qui tournent en local.
+Elle consulte aussi le service de maintenance (historique des équipements, tickets) via **MCP**
+et prépare des tickets qui ne sont créés **qu'après une approbation humaine**.
+
+| Étape de la feuille de route | État |
+|---|---|
+| 1. Socle documentaire et RAG | ✅ extraction, BGE-M3, Qdrant, agent LangChain, API FastAPI, interface Streamlit |
+| 2. Multimodalité et fine-tuning | 🟡 multimodalité faite (Qwen2.5-VL, CLIP, recherche par photo) ; fine-tuning du reranker à venir |
+| 3. Orchestration agentique et MCP | ✅ workflow LangGraph, serveur et client MCP, approbation humaine, idempotence (voir plus bas) |
+| 4. Bot, sécurité et déploiement | à venir |
 
 ## Corpus de test : la station de pompage SP-Oulad Saleh
 
@@ -68,7 +77,14 @@ app/
   describe.py      descriptions des images par Qwen2.5-VL
   rag.py           RAG simple (récupération, prompt, génération)
   agent.py         agent LangChain : 6 outils, gestion du contexte, trace du raisonnement
+  workflow.py      étape 3 : graphe LangGraph (routage, MCP, brouillon, approbation humaine, ticket)
+  mcp_client.py    étape 3 : client MCP (transport stdio) qui appelle le serveur de maintenance
   client.py        client de l'API, utilisé par l'interface
+mcp_server/        étape 3 : serveur MCP « maintenance »
+  server.py        3 outils : get_equipment_history, get_open_tickets, create_ticket
+  database.py      base SQLite simulée : équipements, interventions, tickets, utilisateurs, journal
+  securite.py      jeton d'approbation signé (HMAC) lié à l'utilisateur et au contenu exact
+tests/             tests automatiques (pytest) du serveur MCP, du workflow et de l'API
 api.py             API FastAPI (questions, documents, indexation, suppression, images)
 scripts/           scripts de test de chaque étape
 evaluation/        jeu de questions, script d'évaluation et rapport des résultats
@@ -177,7 +193,94 @@ Indicateurs mesurés :
 
 Les résultats sont écrits dans `evaluation/rapport.md` (lisible sur GitHub) et `evaluation/resultats.json`.
 
+## Étape 3 — Orchestration agentique et MCP
+
+L'assistant ne fait plus seulement de la recherche documentaire : un **workflow LangGraph** analyse la
+demande, consulte le **service de maintenance** à travers un **serveur MCP**, rédige un **brouillon de
+ticket**, puis **s'arrête** jusqu'à ce que l'utilisateur l'approuve. Le ticket n'est créé qu'ensuite.
+
+### Le workflow LangGraph (`app/workflow.py`)
+
+```mermaid
+graph TD;
+	__start__([début]) --> analyser;
+	analyser -.-> documentation;
+	analyser -.-> clarifier;
+	analyser -.-> consulter_maintenance;
+	consulter_maintenance -.-> repondre_historique;
+	consulter_maintenance -.-> preparer_brouillon;
+	consulter_maintenance -.-> __end__;
+	preparer_brouillon --> validation_humaine;
+	validation_humaine -.-> creer_ticket;
+	validation_humaine -.-> annuler;
+	documentation --> __end__([fin]);
+	clarifier --> __end__;
+	repondre_historique --> __end__;
+	creer_ticket --> __end__;
+	annuler --> __end__;
+```
+
+| Nœud | Rôle |
+|---|---|
+| `analyser` | détecte l'intention (documentation, historique ou ticket) et le repère de l'équipement (P1, VF2, TR1...) |
+| `documentation` | agent RAG multimodal de l'étape 1 (6 outils, sources citées) |
+| `clarifier` | demande le repère de l'équipement quand il manque |
+| `consulter_maintenance` | client MCP : `get_equipment_history` et `get_open_tickets` |
+| `repondre_historique` | interventions récentes et tickets ouverts de l'équipement |
+| `preparer_brouillon` | Qwen rédige le ticket en **sortie structurée Pydantic** (titre, description, priorité) ; les tickets ouverts semblables sont signalés (doublons) |
+| `validation_humaine` | **`interrupt()`** : le workflow est mis en pause et l'état est gardé par le checkpointer |
+| `creer_ticket` | signe le contenu approuvé, puis appelle `create_ticket` sur le serveur MCP |
+| `annuler` | refus : rien n'est créé |
+
+### Le serveur MCP « maintenance » (`mcp_server/`)
+
+Serveur **FastMCP** (SDK officiel `mcp`, transport **stdio**, messages **JSON-RPC 2.0**) qui simule la GMAO de la
+station avec une base SQLite (équipements, interventions, tickets cohérents avec les 10 PDF du corpus).
+
+| Outil | Droit nécessaire | Rôle |
+|---|---|---|
+| `get_equipment_history(equipment_id)` | `lire_historique` | dernières interventions de l'équipement |
+| `get_open_tickets(equipment_id)` | `lire_tickets` | tickets encore ouverts |
+| `create_ticket(equipment_id, title, description, approval_token)` | `creer_ticket` | crée le ticket si le jeton d'approbation est valide |
+
+### Sécurité, approbation et idempotence
+
+| Contrôle | Mise en œuvre |
+|---|---|
+| Identité | clé d'accès de l'utilisateur (en-tête `X-API-Key` vers l'API, variable d'environnement vers le serveur MCP). Le modèle ne voit jamais la clé |
+| Droits vérifiés **côté serveur** | rôles `technicien` (lecture + création) et `consultant` (lecture seule), contrôlés à chaque appel d'outil |
+| Approbation humaine | seul le nœud `creer_ticket` écrit, après `interrupt()` ; seul l'auteur de la demande peut approuver (403 sinon) |
+| Approbation liée au contenu exact | jeton HMAC-SHA256 sur utilisateur + équipement + titre + description + brouillon, valable 15 minutes : un texte modifié après l'approbation ou un jeton réutilisé par un autre utilisateur est refusé |
+| Idempotence | la clé d'idempotence est l'identifiant du brouillon : le même brouillon ne crée jamais deux tickets |
+| Traçabilité | chaque appel d'outil (accepté ou refusé) est inscrit dans la table `journal` |
+
+Comptes de démonstration : **Ahmed Benali** et **Salma Idrissi** (techniciens), **Youssef Alaoui** (consultant).
+Ils se choisissent dans la barre latérale de l'interface.
+
+### Lancer et tester l'étape 3
+
+```bash
+pip install -r requirements.txt           # ajoute mcp, langgraph et pytest
+python -m scripts.init_maintenance        # crée la base de maintenance simulée (data/maintenance.db)
+python -m scripts.demo_ticket             # démonstration dans le terminal (Ollama ouvert)
+python -m pytest tests -v                 # 28 tests automatiques (sans Ollama ni Qdrant)
+```
+
+Dans l'interface, essayer par exemple :
+- « Quel est l'historique du groupe P2 ? » ;
+- « Crée un ticket pour P1 : vibrations en hausse côté pompe ».
+
+Corriger si besoin le brouillon, puis **Approuver** ou **Refuser**. Avec le compte de Youssef, la création est refusée par le serveur MCP.
+
+| Nouvelle route de l'API | Rôle |
+|---|---|
+| `POST /assistant` | point d'entrée du workflow (renvoie `approbation_requise` et le brouillon pour une demande de ticket) |
+| `POST /assistant/approbation` | approuve ou refuse le brouillon d'une conversation en pause |
+| `GET /equipements/{id}/historique` | historique d'un équipement (via MCP) |
+| `GET /equipements/{id}/tickets` | tickets ouverts d'un équipement (via MCP) |
+| `GET /utilisateur` | utilisateur correspondant à la clé d'accès |
+
 ## Limites connues
 
 - Sans GPU, une description d'image prend 1 à 3 minutes et une réponse de l'agent 1 à 3 minutes.
-
+- Étape 3 : les conversations en attente d'approbation sont gardées en mémoire (`InMemorySaver`) : elles sont perdues si l'API redémarre. Le serveur MCP est lancé en stdio pour chaque appel (environ 1 à 2 s) ; un transport HTTP est prévu pour l'étape 4.
