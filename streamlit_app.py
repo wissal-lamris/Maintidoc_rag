@@ -12,6 +12,7 @@ import streamlit as st
 
 from app import client
 from app.client import APIError
+from mcp_server.database import UTILISATEURS_DEMO
 
 st.set_page_config(page_title="MaintiDoc", page_icon="🛠️", layout="wide",
                    initial_sidebar_state="expanded")
@@ -125,6 +126,13 @@ h1, h2, h3, .md-title { font-family: 'Space Grotesk', sans-serif !important; let
 .md-step-arg { color: #CBD5E1; font-size: 13px; }
 .md-step-res { color: var(--green); font-size: 12px; font-family: 'JetBrains Mono', monospace; }
 
+/* Carte d'approbation d'un ticket (étape 3) */
+.md-ticket { background: rgba(251,191,36,0.07); border: 1px solid rgba(251,191,36,0.35);
+  border-radius: 14px; padding: 12px 16px; margin: 8px 0 10px; }
+.md-ticket-head { font-family: 'Space Grotesk', sans-serif; color: var(--amber); font-size: 15px; }
+.md-user { padding: 8px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line);
+  font-size: 13px; margin-top: 6px; }
+.md-user b { color: var(--sky); }
 /* Cartes de suggestions */
 .md-empty { text-align: center; color: var(--muted); padding: 18px 0 6px; }
 </style>
@@ -133,10 +141,12 @@ h1, h2, h3, .md-title { font-family: 'Space Grotesk', sans-serif !important; let
 ALL_DOCS = "Tous les documents"
 TYPE_COLORS = {"texte": "#38BDF8", "tableau": "#FBBF24", "image": "#A78BFA"}
 SUGGESTIONS = [
-    "Montre-moi le synoptique de la station",
     "Quel est le débit nominal de la pompe HM-160 ?",
     "Que faire si les vibrations dépassent 7,1 mm/s ?",
+    "Quel est l'historique du groupe P2 ?",
+    "Crée un ticket pour P1 : vibrations en hausse côté pompe",
 ]
+COMPTES = {f"{nom} ({role})": (identifiant, cle) for identifiant, nom, role, cle in UTILISATEURS_DEMO}
 
 # ---------- Configuration de l'API ----------
 try:
@@ -152,8 +162,9 @@ st.markdown(f"""
 <div class="md-hero">
   <div class="md-kicker">RAG agentique · multimodal · 100 % local</div>
   <div class="md-title">Mainti<span>Doc</span></div>
-  <div class="md-sub">Posez vos questions sur un document technique : l'agent choisit où chercher
-  (texte, tableaux ou schémas), répond dans votre langue et montre ses sources.</div>
+  <div class="md-sub">Posez vos questions sur un document technique, consultez l'historique d'un équipement
+  ou préparez un ticket : l'agent choisit ses outils, montre ses sources, et ne crée un ticket
+  qu'après votre approbation.</div>
   <div class="md-pills">
     <span class="md-pill"><b>extraction</b> LlamaIndex</span>
     <span class="md-pill"><b>vecteurs</b> {BASE}</span>
@@ -161,6 +172,8 @@ st.markdown(f"""
     <span class="md-pill"><b>images</b> CLIP · {VISION_MODEL}</span>
     <span class="md-pill"><b>LLM</b> {LLM_MODEL} · T=0</span>
     <span class="md-pill"><b>agent</b> LangChain</span>
+    <span class="md-pill"><b>workflow</b> LangGraph</span>
+    <span class="md-pill"><b>outils</b> MCP</span>
     <span class="md-pill"><b>API</b> FastAPI</span>
   </div>
 </div>
@@ -177,6 +190,13 @@ def get_stats():
 
 # ---------- Barre latérale ----------
 with st.sidebar:
+    # Utilisateur connecté : sa clé d'accès est envoyée à l'API, qui la transmet au serveur MCP
+    st.markdown('<div class="md-side-title">Utilisateur</div>', unsafe_allow_html=True)
+    compte = st.selectbox("Utilisateur", list(COMPTES), key="compte", label_visibility="collapsed")
+    st.session_state.cle = COMPTES[compte][1]
+    role = compte.split("(")[-1].rstrip(")")
+    droits = "lecture + création de tickets" if role == "technicien" else "lecture seule"
+    st.markdown(f'<div class="md-user">Rôle <b>{role}</b> · {droits}</div>', unsafe_allow_html=True)
     stats = get_stats()
     st.markdown('<div class="md-side-title">Base de connaissances</div>', unsafe_allow_html=True)
     if stats:
@@ -264,9 +284,10 @@ def show_details(msg: dict) -> None:
             f'<div class="md-step-arg">{html.escape(str(t["argument"]))}</div>'
             f'<div class="md-step-res">→ {html.escape(t["resultat"])}</div></div></div>'
             for i, t in enumerate(trace, start=1))
-        steps += (f'<div class="md-step"><div class="md-step-n">{len(trace) + 1}</div><div>'
-                  '<div class="md-step-tool">réponse</div><div class="md-step-arg">'
-                  'Qwen rédige la réponse à partir des extraits, dans la langue de la question</div></div></div>')
+        if sources:  # réponse documentaire : Qwen rédige à partir des extraits
+            steps += (f'<div class="md-step"><div class="md-step-n">{len(trace) + 1}</div><div>'
+                      '<div class="md-step-tool">réponse</div><div class="md-step-arg">'
+                      'Qwen rédige la réponse à partir des extraits, dans la langue de la question</div></div></div>')
         st.markdown(steps, unsafe_allow_html=True)
     with tabs[1]:
         if images:
@@ -280,11 +301,53 @@ def show_details(msg: dict) -> None:
         st.markdown("".join(source_card(s) for s in sources), unsafe_allow_html=True)
 
 
+def carte_approbation(msg: dict) -> None:
+    """Brouillon de ticket en attente : l'utilisateur peut le corriger, puis l'approuver ou le refuser."""
+    b = msg["approbation"]
+    if msg.get("decision"):
+        st.caption(f"Décision : {msg['decision']}")
+        return
+    st.markdown(f'<div class="md-ticket"><div class="md-ticket-head">📝 Brouillon de ticket · '
+                f'{html.escape(b["equipement"])} · priorité {html.escape(b["priorite"])}</div></div>',
+                unsafe_allow_html=True)
+    if b.get("doublons"):
+        st.warning("Ticket(s) déjà ouvert(s) qui ressemblent à cette demande : " +
+                   " ; ".join(f"{t['id']} « {t['titre']} »" for t in b["doublons"]))
+    with st.form(key=f"approbation_{msg['thread_id']}"):
+        titre = st.text_input("Titre", b["titre"])
+        description = st.text_area("Description", b["description"], height=150)
+        oui, non = st.columns(2)
+        approuve = oui.form_submit_button("✅ Approuver et créer le ticket", type="primary", width="stretch")
+        refuse = non.form_submit_button("✖ Refuser", width="stretch")
+    if approuve or refuse:
+        try:
+            with st.spinner("Création du ticket par le serveur MCP..." if approuve else "Annulation..."):
+                r = client.approuver(msg["thread_id"], bool(approuve), st.session_state.cle, titre, description)
+            reponse = {"role": "assistant", "content": r["answer"], "sources": [], "images": [],
+                       "tools": r.get("tools", []), "seconds": r.get("secondes"), "trace": r.get("trace", []),
+                       "ticket": r.get("ticket")}
+        except APIError as e:
+            reponse = {"role": "assistant", "content": f"⚠️ {e}"}
+        msg["decision"] = "approuvé" if approuve else "refusé"
+        st.session_state.messages.append(reponse)
+        st.rerun()
+
+
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"], avatar="🧑‍🔧" if msg["role"] == "user" else "🛠️"):
         st.markdown(msg["content"])
         if msg.get("photo"):
             st.image(client.url_fichier(msg["photo"]), caption="Photo jointe", width=180)
+        if msg.get("approbation"):
+            carte_approbation(msg)
+        if msg.get("ticket"):  # ticket créé : fiche PDF téléchargeable
+            try:
+                st.download_button("📄 Télécharger le ticket (PDF)",
+                                   data=client.ticket_pdf(msg["ticket"]["id"], st.session_state.cle),
+                                   file_name=f"{msg['ticket']['id']}.pdf", mime="application/pdf",
+                                   key=f"pdf_{msg['ticket']['id']}_{id(msg)}")
+            except APIError as e:
+                st.caption(f"PDF indisponible : {e}")
         if msg["role"] == "assistant":
             show_details(msg)
 
@@ -293,8 +356,9 @@ pending = st.session_state.pop("pending", None)
 if not st.session_state.messages and not pending:
     st.markdown('<div class="md-empty">Essayez une de ces questions, ou écrivez la vôtre en bas.</div>',
                 unsafe_allow_html=True)
-    cols = st.columns(3)
-    for col, suggestion in zip(cols, SUGGESTIONS):
+    cols = st.columns(2)
+    for i, suggestion in enumerate(SUGGESTIONS):
+        col = cols[i % 2]
         if col.button(suggestion, width="stretch"):
             st.session_state.pending = suggestion
             st.rerun()
@@ -350,15 +414,20 @@ if question:
     with st.chat_message("assistant", avatar="🛠️"):
         choice = forced_doc or st.session_state.get("doc_choice")
         try:
-            with st.spinner("L'agent choisit ses outils et cherche dans le document..."):
-                result = client.poser_question(question, history,
-                                               None if choice in (None, ALL_DOCS) else choice, photo)
+            with st.spinner("L'agent choisit ses outils (documents ou service de maintenance)..."):
+                result = client.assistant(question, history, st.session_state.cle,
+                                          None if choice in (None, ALL_DOCS) else choice, photo)
             user_msg["photo"] = result.get("photo")  # la photo est gardée par l'API
-            msg = {"role": "assistant", "content": result["answer"], "sources": result["sources"],
-                   "images": result["images"], "tools": result["tools"], "seconds": result["secondes"],
-                   "doc": choice or ALL_DOCS, "trace": result.get("trace", [])}
+            msg = {"role": "assistant", "content": result["answer"], "sources": result.get("sources", []),
+                   "images": result.get("images", []), "tools": result.get("tools", []),
+                   "seconds": result.get("secondes"), "doc": choice or ALL_DOCS, "trace": result.get("trace", [])}
+            if result.get("statut") == "approbation_requise":  # le workflow attend l'approbation humaine
+                msg.update(approbation=result["approbation"], thread_id=result["thread_id"])
         except APIError as e:
             msg = {"role": "assistant", "content": f"⚠️ {e}"}
         st.markdown(msg["content"])
-        show_details(msg)
+        if not msg.get("approbation"):
+            show_details(msg)
     st.session_state.messages.append(msg)
+    if msg.get("approbation"):
+        st.rerun()  # affiche la carte d'approbation (formulaire) du brouillon
