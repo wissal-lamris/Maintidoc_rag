@@ -20,3 +20,5 @@ mcp==1.30.0
 pytest
 httpx
 reportlab
+# Étape 4 : bot Telegram
+python-telegram-bot==22.8

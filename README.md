@@ -11,7 +11,7 @@ et prépare des tickets qui ne sont créés **qu'après une approbation humaine*
 | 1. Socle documentaire et RAG | ✅ extraction, BGE-M3, Qdrant, agent LangChain, API FastAPI, interface Streamlit |
 | 2. Multimodalité et fine-tuning | 🟡 multimodalité faite (Qwen2.5-VL, CLIP, recherche par photo) ; fine-tuning du reranker à venir |
 | 3. Orchestration agentique et MCP | ✅ workflow LangGraph, serveur et client MCP, approbation humaine, idempotence (voir plus bas) |
-| 4. Bot, sécurité et déploiement | à venir |
+| 4. Bot, sécurité et déploiement | 🟡 bot Telegram fait (voir plus bas) ; sécurité avancée, Docker Compose et évaluation à venir |
 
 ## Corpus de test : la station de pompage SP-Oulad Saleh
 
@@ -84,7 +84,10 @@ mcp_server/        étape 3 : serveur MCP « maintenance »
   server.py        3 outils : get_equipment_history, get_open_tickets, create_ticket
   database.py      base SQLite simulée : équipements, interventions, tickets, utilisateurs, journal
   securite.py      jeton d'approbation signé (HMAC) lié à l'utilisateur et au contenu exact
-tests/             tests automatiques (pytest) du serveur MCP, du workflow et de l'API
+bot/               étape 4 : bot Telegram
+  telegram_bot.py  commandes, messages, photos, boutons Approuver / Refuser, envoi de la fiche PDF
+  service.py       logique du bot (connexion, limites, mise en forme), testable sans Telegram
+tests/             tests automatiques (pytest) du serveur MCP, du workflow, de l'API et du bot
 api.py             API FastAPI (questions, documents, indexation, suppression, images)
 scripts/           scripts de test de chaque étape
 evaluation/        jeu de questions, script d'évaluation et rapport des résultats
@@ -263,7 +266,7 @@ Ils se choisissent dans la barre latérale de l'interface.
 pip install -r requirements.txt           # ajoute mcp, langgraph et pytest
 python -m scripts.init_maintenance        # crée la base de maintenance simulée (data/maintenance.db)
 python -m scripts.demo_ticket             # démonstration dans le terminal (Ollama ouvert)
-python -m pytest tests -v                 # 28 tests automatiques (sans Ollama ni Qdrant)
+python -m pytest tests -v                 # tests automatiques (sans Ollama ni Qdrant)
 ```
 
 Dans l'interface, essayer par exemple :
@@ -280,7 +283,45 @@ Corriger si besoin le brouillon, puis **Approuver** ou **Refuser**. Avec le comp
 | `GET /equipements/{id}/tickets` | tickets ouverts d'un équipement (via MCP) |
 | `GET /utilisateur` | utilisateur correspondant à la clé d'accès |
 
+## Étape 4 — Bot Telegram
+
+Le bot donne accès au **même assistant** que l'interface web, depuis un téléphone : questions sur la
+documentation, historique d'un équipement, photo avec une question en légende, et demandes de ticket.
+Le brouillon arrive avec deux boutons **✅ Approuver** / **✖ Refuser** ; une fois le ticket créé,
+le bot envoie sa **fiche PDF**.
+
+```
+Telegram  ──►  bot/telegram_bot.py  ──►  API FastAPI (X-API-Key)  ──►  workflow LangGraph  ──►  serveur MCP
+```
+
+Le bot ne touche jamais aux documents ni à la base : il passe par l'API avec la clé de l'utilisateur,
+donc tous les contrôles de l'étape 3 s'appliquent (rôles vérifiés par le serveur MCP, approbation humaine,
+seul l'auteur peut approuver, idempotence).
+
+| Contrôle du bot | Comment |
+|---|---|
+| Compte relié | aucune réponse tant que le compte Telegram n'est pas relié à un compte MaintiDoc (`/connexion <clé>`) |
+| Clé protégée | le message qui contient la clé est effacé ; la clé n'est gardée qu'en mémoire, jamais sur le disque |
+| Essais limités | après 5 clés fausses en 10 minutes, la connexion est bloquée 10 minutes |
+| Une demande à la fois | par utilisateur (Qwen tourne sur CPU) |
+| Conversations privées | le bot ne répond pas dans les groupes |
+
+Commandes : `/connexion <clé>`, `/moi`, `/aide`, `/deconnexion`.
+
+### Lancer le bot
+
+1. Sur Telegram, écrire à **@BotFather**, envoyer `/newbot`, choisir un nom et un identifiant (finissant par `bot`).
+2. Copier le jeton donné par BotFather dans le fichier `.env` : `TELEGRAM_BOT_TOKEN=...`
+3. L'API étant lancée (`uvicorn api:app --port 8000`), lancer dans un autre terminal :
+
+```bash
+python -m bot.telegram_bot
+```
+
+4. Ouvrir le bot sur Telegram, envoyer `/start`, puis `/connexion cle-demo-ahmed`.
+
 ## Limites connues
 
 - Sans GPU, une description d'image prend 1 à 3 minutes et une réponse de l'agent 1 à 3 minutes.
 - Étape 3 : les conversations en attente d'approbation sont gardées en mémoire (`InMemorySaver`) : elles sont perdues si l'API redémarre. Le serveur MCP est lancé en stdio pour chaque appel (environ 1 à 2 s) ; un transport HTTP est prévu pour l'étape 4.
+- Bot Telegram : la clé n'étant gardée qu'en mémoire, il faut refaire `/connexion` après un redémarrage du bot. Le brouillon ne se corrige pas depuis Telegram (utiliser l'interface web pour le modifier).

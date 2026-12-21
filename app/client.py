@@ -56,6 +56,11 @@ def poser_question(question: str, historique: list[dict], document: str | None =
 
 
 # ---------- Étape 3 : assistant (workflow LangGraph) et approbation des tickets ----------
+def utilisateur(cle: str) -> dict:
+    """Compte correspondant à une clé d'accès (erreur 401 si la clé est inconnue)."""
+    return _call("GET", "/utilisateur", timeout=15, headers={"X-API-Key": cle})
+
+
 def assistant(question: str, historique: list[dict], cle: str, document: str | None = None,
               photo: tuple[str, bytes] | None = None) -> dict:
     files = {"photo": (photo[0], photo[1])} if photo else None
