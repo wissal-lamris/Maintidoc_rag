@@ -12,6 +12,8 @@ import ollama
 from app.clip_images import search_images_clip
 from app.config import LLM_MODEL, LLM_HAS_THINKING, OLLAMA_HOST
 from app.describe import cached_description
+from app.autorisations import filtrer
+from app.garde_fous import CONSIGNE_DONNEES_NON_FIABLES, neutraliser
 from app.indexing import search
 
 TOP_K = 4        # nombre d'extraits ramenés par BGE-M3
@@ -25,10 +27,11 @@ Rules:
 - If the excerpts do not contain the answer, say that the document does not give this information.
 - Answer in the same language as the question: a question in French gets an answer in French,
   a question in English gets an answer in English.
-- Be clear and concise."""
+- Be clear and concise.
+""" + CONSIGNE_DONNEES_NON_FIABLES
 
 
-def retrieve(question: str, top_k: int = TOP_K, source: str | None = None) -> list[dict]:
+def retrieve(question: str, top_k: int = TOP_K, source: str | None = None, role: str | None = None) -> list[dict]:
     """1. Récupérer les extraits utiles pour la question."""
     sources = []
     for r in search(question, top_k=top_k, source=source):
@@ -50,8 +53,10 @@ def retrieve(question: str, top_k: int = TOP_K, source: str | None = None) -> li
                         "text": f"{title}\n\nDescription de l'image : {description}" if description else title,
                         "image_path": m["image_path"]})
 
+    sources = filtrer(sources, role)  # étape 4 : documents autorisés pour ce rôle seulement
     for i, s in enumerate(sources, start=1):
         s["num"] = i
+        s["text"] = neutraliser(s["text"])  # étape 4 : instructions cachées dans un document retirées
     return sources
 
 
@@ -65,9 +70,9 @@ def build_prompt(question: str, sources: list[dict]) -> str:
             "of the excerpts you used, for example \"Sources : [1], [3]\".")
 
 
-def answer(question: str, source: str | None = None) -> dict:
+def answer(question: str, source: str | None = None, role: str | None = None) -> dict:
     """Pose la question au RAG. Retourne la réponse, les sources et les images citées."""
-    sources = retrieve(question, source=source)
+    sources = retrieve(question, source=source, role=role)
     response = ollama.Client(host=OLLAMA_HOST).chat(
         model=LLM_MODEL,
         messages=[{"role": "system", "content": SYSTEM_PROMPT},

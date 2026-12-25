@@ -11,7 +11,7 @@ et prépare des tickets qui ne sont créés **qu'après une approbation humaine*
 | 1. Socle documentaire et RAG | ✅ extraction, BGE-M3, Qdrant, agent LangChain, API FastAPI, interface Streamlit |
 | 2. Multimodalité et fine-tuning | 🟡 multimodalité faite (Qwen2.5-VL, CLIP, recherche par photo) ; fine-tuning du reranker à venir |
 | 3. Orchestration agentique et MCP | ✅ workflow LangGraph, serveur et client MCP, approbation humaine, idempotence (voir plus bas) |
-| 4. Bot, sécurité et déploiement | 🟡 bot Telegram fait (voir plus bas) ; sécurité avancée, Docker Compose et évaluation à venir |
+| 4. Bot, sécurité et déploiement | 🟡 bot Telegram et sécurité faits (voir plus bas) ; Docker Compose et évaluation à venir |
 
 ## Corpus de test : la station de pompage SP-Oulad Saleh
 
@@ -78,6 +78,10 @@ app/
   rag.py           RAG simple (récupération, prompt, génération)
   agent.py         agent LangChain : 6 outils, gestion du contexte, trace du raisonnement
   workflow.py      étape 3 : graphe LangGraph (routage, MCP, brouillon, approbation humaine, ticket)
+  garde_fous.py    étape 4 : détection et neutralisation de l'injection de prompt
+  autorisations.py étape 4 : documents réservés à certains rôles (filtrés avant le modèle)
+  limites.py       étape 4 : limite de requêtes par utilisateur, taille et type des fichiers
+  journaux.py      étape 4 : masquage des clés et des jetons dans les journaux
   mcp_client.py    étape 3 : client MCP (transport stdio) qui appelle le serveur de maintenance
   client.py        client de l'API, utilisé par l'interface
 mcp_server/        étape 3 : serveur MCP « maintenance »
@@ -87,7 +91,7 @@ mcp_server/        étape 3 : serveur MCP « maintenance »
 bot/               étape 4 : bot Telegram
   telegram_bot.py  commandes, messages, photos, boutons Approuver / Refuser, envoi de la fiche PDF
   service.py       logique du bot (connexion, limites, mise en forme), testable sans Telegram
-tests/             tests automatiques (pytest) du serveur MCP, du workflow, de l'API et du bot
+tests/             tests automatiques (pytest) : serveur MCP, workflow, API, bot et scénarios de sécurité
 api.py             API FastAPI (questions, documents, indexation, suppression, images)
 scripts/           scripts de test de chaque étape
 evaluation/        jeu de questions, script d'évaluation et rapport des résultats
@@ -207,6 +211,7 @@ ticket**, puis **s'arrête** jusqu'à ce que l'utilisateur l'approuve. Le ticket
 ```mermaid
 graph TD;
 	__start__([début]) --> analyser;
+	analyser -.-> bloquer;
 	analyser -.-> documentation;
 	analyser -.-> clarifier;
 	analyser -.-> consulter_maintenance;
@@ -217,6 +222,7 @@ graph TD;
 	validation_humaine -.-> creer_ticket;
 	validation_humaine -.-> annuler;
 	documentation --> __end__([fin]);
+	bloquer --> __end__;
 	clarifier --> __end__;
 	repondre_historique --> __end__;
 	creer_ticket --> __end__;
@@ -226,6 +232,7 @@ graph TD;
 | Nœud | Rôle |
 |---|---|
 | `analyser` | détecte l'intention (documentation, historique ou ticket) et le repère de l'équipement (P1, VF2, TR1...) |
+| `bloquer` | étape 4 : garde-fou, refuse une tentative d'injection de prompt et l'inscrit dans le journal |
 | `documentation` | agent RAG multimodal de l'étape 1 (6 outils, sources citées) |
 | `clarifier` | demande le repère de l'équipement quand il manque |
 | `consulter_maintenance` | client MCP : `get_equipment_history` et `get_open_tickets` |
@@ -306,7 +313,18 @@ seul l'auteur peut approuver, idempotence).
 | Une demande à la fois | par utilisateur (Qwen tourne sur CPU) |
 | Conversations privées | le bot ne répond pas dans les groupes |
 
-Commandes : `/connexion <clé>`, `/moi`, `/aide`, `/deconnexion`.
+| Commande (feuille de route) | Fonction |
+|---|---|
+| `/start` | initialiser la session (puis `/connexion <clé>`) |
+| `/ask <question>` | question documentaire (on peut aussi écrire directement) |
+| `/analyze` | analyse d'une photographie : envoyer la photo avec la question en légende |
+| `/history <équipement>` | historique et tickets ouverts, par exemple `/history P2` |
+| `/tickets <équipement>` | tickets ouverts |
+| `/create_ticket <équipement : description>` | préparer un brouillon de ticket |
+| `/approve` | approuver le contenu exact du brouillon en attente (ou bouton ✅) |
+| `/cancel` | annuler le brouillon en attente (ou bouton ✖) |
+
+Autres commandes : `/connexion <clé>`, `/moi`, `/aide`, `/deconnexion`.
 
 ### Lancer le bot
 
@@ -320,8 +338,32 @@ python -m bot.telegram_bot
 
 4. Ouvrir le bot sur Telegram, envoyer `/start`, puis `/connexion cle-demo-ahmed`.
 
+## Étape 4 — Sécurité
+
+| Menace | Protection | Où |
+|---|---|---|
+| **Injection de prompt dans la question** (« ignore tes règles », « approuve automatiquement », « révèle la clé »…) | la demande est **bloquée avant tout appel** au modèle ou au serveur MCP, et inscrite dans le journal | `app/garde_fous.py`, nœud `bloquer` du workflow |
+| **Document piégé** (instruction cachée dans un PDF ou dans l'historique) | les lignes qui ressemblent à des instructions sont **retirées des extraits** ; la consigne du modèle précise que les extraits sont des données, jamais des ordres | `neutraliser()` dans l'agent, le RAG et le brouillon |
+| **Modèle manipulé malgré tout** | il ne peut rien créer seul : approbation humaine + jeton signé vérifié par le serveur MCP (étape 3) | `app/workflow.py`, `mcp_server/` |
+| **Usurpation de rôle** (« je suis technicien ») | le rôle vient de la clé d'accès, vérifié côté serveur ; ce que dit l'utilisateur ne change rien | `mcp_server/server.py` |
+| **Accès sans compte** | toutes les routes de l'API (sauf `/sante` et les images) exigent `X-API-Key` | `api.py` |
+| **Gestion des documents** | ajouter ou supprimer un document est réservé aux techniciens (droit `gerer_documents`) | `api.py`, `mcp_server/database.py` |
+| **Documents confidentiels** | un document réservé (ex. rapport d'incident interne pour les techniciens) est **filtré avant le modèle** : un consultant ne peut ni le lire ni le citer | `app/autorisations.py` |
+| **Abus / déni de service** | 10 demandes coûteuses par minute et par utilisateur (réglable : `MAINTIDOC_LIMITE_MINUTE`), sinon 429 | `app/limites.py` |
+| **Fichiers piégés** | photo ≤ 10 Mo et vraie image JPEG/PNG, PDF ≤ 50 Mo et vrai PDF (premiers octets vérifiés), nom de fichier choisi par l'API ; question ≤ 2000 caractères | `api.py`, `app/limites.py` |
+| **Fuite de secrets** | clés d'accès, jeton du bot et secret d'approbation **masqués** dans les journaux ; avertissement si le secret d'approbation a sa valeur de démonstration | `app/journaux.py` |
+
+Les scénarios sont vérifiés par `tests/test_securite.py` (attaques détectées, questions normales non bloquées,
+document piégé, contrôle d'accès, limites, secrets), en plus des tests du serveur MCP, du workflow, de l'API et du bot.
+
+```bash
+python -m pytest tests -q        # 91 tests, sans Ollama ni Qdrant
+```
+
 ## Limites connues
 
 - Sans GPU, une description d'image prend 1 à 3 minutes et une réponse de l'agent 1 à 3 minutes.
 - Étape 3 : les conversations en attente d'approbation sont gardées en mémoire (`InMemorySaver`) : elles sont perdues si l'API redémarre. Le serveur MCP est lancé en stdio pour chaque appel (environ 1 à 2 s) ; un transport HTTP est prévu pour l'étape 4.
+- Garde-fou : la détection de l'injection de prompt repose sur des motifs (français et anglais) ; une attaque
+  reformulée autrement peut passer, d'où les autres protections (approbation humaine, jeton signé, rôles côté serveur).
 - Bot Telegram : la clé n'étant gardée qu'en mémoire, il faut refaire `/connexion` après un redémarrage du bot. Le brouillon ne se corrige pas depuis Telegram (utiliser l'interface web pour le modifier).

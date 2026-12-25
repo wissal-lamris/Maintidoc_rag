@@ -8,7 +8,9 @@ Sécurité côté bot :
   - un compte Telegram n'a accès à rien tant qu'il n'est pas relié à un compte MaintiDoc (/connexion <clé>) ;
   - la clé n'est gardée qu'en mémoire (jamais écrite sur le disque) ; après un redémarrage, on se reconnecte ;
   - après 5 clés fausses en 10 minutes, la connexion est bloquée 10 minutes (contre les essais au hasard) ;
-  - une seule demande à la fois par utilisateur (Qwen tourne sur CPU).
+  - une seule demande à la fois par utilisateur (Qwen tourne sur CPU) ; l'API limite aussi le nombre
+    de demandes par minute (429) ;
+  - un seul brouillon en attente par utilisateur : /approve et /cancel portent sur ce brouillon exact.
 """
 import html
 import re
@@ -35,9 +37,15 @@ ACCUEIL = (
 AIDE = (
     "<b>Commandes</b>\n"
     "/connexion <code>clé</code> : relier votre compte MaintiDoc\n"
-    "/moi : compte connecté\n"
-    "/deconnexion : oublier votre clé\n\n"
-    "<b>Exemples de messages</b>\n"
+    "/ask <code>question</code> : question sur la documentation\n"
+    "/analyze : analyser une photo (envoyez-la avec votre question en légende)\n"
+    "/history <code>P2</code> : historique d'un équipement\n"
+    "/tickets <code>P2</code> : tickets ouverts d'un équipement\n"
+    "/create_ticket <code>P1 : description</code> : préparer un ticket\n"
+    "/approve : approuver le brouillon en attente (contenu exact affiché)\n"
+    "/cancel : annuler le brouillon en attente\n"
+    "/moi : compte connecté · /deconnexion : oublier votre clé\n\n"
+    "<b>Vous pouvez aussi écrire directement</b>\n"
     "• Quel est le débit nominal de la pompe HM-160 ?\n"
     "• Quel est l'historique du groupe P2 ?\n"
     "• Crée un ticket pour P1 : vibrations en hausse côté pompe\n\n"
@@ -51,6 +59,7 @@ class Session:
     cle: str
     utilisateur: dict
     historique: list[dict] = field(default_factory=list)
+    en_attente: str | None = None     # conversation dont le brouillon attend /approve ou /cancel
 
 
 @dataclass
@@ -123,6 +132,27 @@ def formater(r: dict) -> list[str]:
         else:
             textes.append(p)
     return textes
+
+
+def formater_historique(h: dict, t: dict | None = None) -> str:
+    """Historique d'un équipement (et ses tickets ouverts) renvoyé par l'API, en HTML de Telegram."""
+    e = lambda x: html.escape(str(x), quote=False)  # noqa: E731
+    eq = h["equipement"]
+    lignes = [f"🔧 <b>{e(eq['id'])}</b> : {e(eq['type'])} {e(eq['modele'])} ({e(eq['description'])})", "",
+              "<b>Dernières interventions</b>"]
+    lignes += [f"• {e(i['date'])} · <i>{e(i['type'])}</i> : {e(i['description'])}" for i in h["interventions"]] \
+        or ["• aucune"]
+    if t is not None:
+        lignes += ["", formater_tickets(t)]
+    return "\n".join(lignes) + "\n\n<i>Source : service de maintenance (serveur MCP)</i>"
+
+
+def formater_tickets(t: dict) -> str:
+    e = lambda x: html.escape(str(x), quote=False)  # noqa: E731
+    lignes = [f"<b>Tickets ouverts · {e(t['equipement'])}</b>"]
+    lignes += [f"• <b>{e(x['id'])}</b> ({e(x['date_creation'][:10])}) : {e(x['titre'])}" for x in t["tickets"]] \
+        or ["• aucun"]
+    return "\n".join(lignes)
 
 
 def carte_brouillon(b: dict) -> str:
@@ -215,19 +245,65 @@ class ServiceBot:
         s.historique = (s.historique + [{"role": "user", "content": question},
                                         {"role": "assistant", "content": r.get("answer", "")}])[-HISTORIQUE_MAX:]
         if r.get("statut") == "approbation_requise":
+            s.en_attente = r["thread_id"]  # /approve et /cancel porteront sur ce brouillon
             return Reponse([], brouillon=r["approbation"], thread_id=r["thread_id"])
         return Reponse(formater(r))
+
+    def creer_ticket(self, tid: int, texte: str) -> Reponse:
+        """/create_ticket P1 : description  ->  même parcours qu'une demande écrite (brouillon à approuver)."""
+        texte = (texte or "").strip()
+        if not texte:
+            return Reponse(["Précisez l'équipement et le problème : <code>/create_ticket P1 : vibrations en hausse"
+                            "</code>"], erreur=True)
+        return self.demander(tid, f"Crée un ticket pour {texte}")
+
+    def consulter(self, tid: int, equipement: str, avec_historique: bool = True) -> Reponse:
+        """/history et /tickets : lecture directe via l'API et le serveur MCP (sans modèle, donc rapide)."""
+        equipement = (equipement or "").strip().upper()
+        if not equipement:
+            commande = "history" if avec_historique else "tickets"
+            return Reponse([f"Précisez l'équipement : <code>/{commande} P2</code>"], erreur=True)
+        refus = self._prendre(tid)
+        if refus:
+            return refus
+        cle = self.sessions[tid].cle
+        try:
+            t = self.api.tickets_ouverts(equipement, cle)
+            if not avec_historique:
+                return Reponse([formater_tickets(t)])
+            return Reponse([formater_historique(self.api.historique(equipement, cle), t)])
+        except APIError as e:
+            return self._erreur_api(tid, e)
+        finally:
+            self.occupes.discard(tid)
+
+    def decider_en_attente(self, tid: int, approuve: bool) -> Reponse:
+        """/approve et /cancel : décision sur le dernier brouillon proposé à cet utilisateur."""
+        s = self.sessions.get(tid)
+        if s is None:
+            return Reponse(["🔒 Reliez d'abord votre compte : <code>/connexion votre-cle</code>"], erreur=True)
+        if not s.en_attente:
+            return Reponse(["Aucun brouillon de ticket en attente. Demandez d'abord un ticket, par exemple : "
+                            "<code>/create_ticket P1 : vibrations en hausse</code>"], erreur=True)
+        return self.decider(tid, s.en_attente, approuve)
 
     def decider(self, tid: int, thread_id: str, approuve: bool) -> Reponse:
         refus = self._prendre(tid)
         if refus:
             return refus
+        s = self.sessions[tid]
         try:
-            r = self.api.approuver(thread_id, approuve, self.sessions[tid].cle)
+            r = self.api.approuver(thread_id, approuve, s.cle)
         except APIError as e:
+            if "(409)" in str(e):  # déjà approuvé ou refusé (par un bouton ou par /approve) : rien à refaire
+                if s.en_attente == thread_id:
+                    s.en_attente = None
+                return Reponse(["ℹ️ Ce brouillon a déjà été traité : rien n'a été refait."])
             return self._erreur_api(tid, e)
         finally:
             self.occupes.discard(tid)
+        if s.en_attente == thread_id:
+            s.en_attente = None
         return Reponse(formater(r), ticket_id=(r.get("ticket") or {}).get("id"))
 
     def fiche_pdf(self, tid: int, ticket_id: str) -> bytes:

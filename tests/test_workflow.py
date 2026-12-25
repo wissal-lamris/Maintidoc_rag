@@ -18,7 +18,7 @@ def sans_modele(monkeypatch):
     monkeypatch.setattr(workflow, "rediger_brouillon", lambda question, m: BrouillonTicket(
         titre="Bruit anormal au palier de P2", description="Bruit métallique signalé par le technicien.",
         priorite="haute"))
-    monkeypatch.setattr(workflow, "repondre_documentation", lambda q, h, s, p: {
+    monkeypatch.setattr(workflow, "repondre_documentation", lambda q, h, s, p, r=None: {
         "answer": "Réponse documentaire [1]", "sources": [], "images": [], "tools": ["chercher_texte"],
         "trace": [{"outil": "chercher_texte", "argument": q, "resultat": "1 passage(s)"}]})
 

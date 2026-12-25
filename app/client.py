@@ -21,6 +21,8 @@ def _call(method: str, path: str, timeout: float = 30, **kwargs):
     except requests.Timeout as e:
         raise APIError("L'API met trop de temps à répondre (premier chargement des modèles ou Qwen occupé). "
                        "Patientez un peu, puis rechargez la page.") from e
+    if response.status_code == 429:
+        raise APIError("Trop de requêtes en peu de temps : patientez une minute, puis réessayez. (429)")
     if response.status_code >= 400:
         try:
             detail = response.json().get("detail", response.text)
@@ -34,25 +36,26 @@ def sante() -> dict:
     return _call("GET", "/sante", timeout=5)
 
 
-def documents() -> dict:
+def documents(cle: str) -> dict:
     # Le premier appel charge les bibliothèques et le modèle BGE-M3 côté API : il peut être long
-    return _call("GET", "/documents", timeout=180)
+    return _call("GET", "/documents", timeout=180, headers={"X-API-Key": cle})
 
 
-def indexer(nom: str, contenu: bytes) -> dict:
+def indexer(nom: str, contenu: bytes, cle: str) -> dict:
     return _call("POST", "/documents", timeout=INDEX_TIMEOUT,
-                 files={"pdf": (nom, contenu, "application/pdf")})
+                 files={"pdf": (nom, contenu, "application/pdf")}, headers={"X-API-Key": cle})
 
 
-def supprimer(nom: str) -> dict:
-    return _call("DELETE", f"/documents/{nom}")
+def supprimer(nom: str, cle: str) -> dict:
+    return _call("DELETE", f"/documents/{nom}", headers={"X-API-Key": cle})
 
 
-def poser_question(question: str, historique: list[dict], document: str | None = None,
+def poser_question(question: str, historique: list[dict], cle: str, document: str | None = None,
                    photo: tuple[str, bytes] | None = None) -> dict:
     files = {"photo": (photo[0], photo[1])} if photo else None
     data = {"question": question, "historique": json.dumps(historique), "document": document or ""}
-    return _call("POST", "/questions", timeout=QUESTION_TIMEOUT, data=data, files=files)
+    return _call("POST", "/questions", timeout=QUESTION_TIMEOUT, data=data, files=files,
+                 headers={"X-API-Key": cle})
 
 
 # ---------- Étape 3 : assistant (workflow LangGraph) et approbation des tickets ----------
@@ -73,6 +76,16 @@ def approuver(thread_id: str, approuve: bool, cle: str, titre: str = "", descrip
     data = {"thread_id": thread_id, "approuve": str(approuve).lower(), "titre": titre, "description": description}
     return _call("POST", "/assistant/approbation", timeout=QUESTION_TIMEOUT, data=data,
                  headers={"X-API-Key": cle})
+
+
+def historique(equipement: str, cle: str) -> dict:
+    """Historique des interventions d'un équipement (rapide : pas de modèle de langage)."""
+    return _call("GET", f"/equipements/{equipement}/historique", timeout=60, headers={"X-API-Key": cle})
+
+
+def tickets_ouverts(equipement: str, cle: str) -> dict:
+    """Tickets ouverts d'un équipement."""
+    return _call("GET", f"/equipements/{equipement}/tickets", timeout=60, headers={"X-API-Key": cle})
 
 
 def ticket_pdf(ticket_id: str, cle: str) -> bytes:

@@ -16,8 +16,10 @@ os.environ.setdefault("MAINTIDOC_APPROVAL_SECRET", "secret-de-test")
 
 @pytest.fixture(autouse=True)
 def base_neuve():
+    from app.limites import LIMITEUR
     from mcp_server import database as db
     db.initialiser(reset=True)
+    LIMITEUR.reinitialiser()  # chaque test repart avec un compteur de requêtes à zéro
     yield
     if BASE_TEST.exists():
         BASE_TEST.unlink()

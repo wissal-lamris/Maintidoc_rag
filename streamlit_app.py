@@ -181,9 +181,9 @@ st.markdown(f"""
 
 
 @st.cache_data(ttl=20, show_spinner=False)
-def get_stats():
+def get_stats(cle: str):
     try:
-        return client.documents()
+        return client.documents(cle)  # seulement les documents autorisés pour ce compte
     except APIError:
         return None
 
@@ -197,7 +197,7 @@ with st.sidebar:
     role = compte.split("(")[-1].rstrip(")")
     droits = "lecture + création de tickets" if role == "technicien" else "lecture seule"
     st.markdown(f'<div class="md-user">Rôle <b>{role}</b> · {droits}</div>', unsafe_allow_html=True)
-    stats = get_stats()
+    stats = get_stats(st.session_state.cle)
     st.markdown('<div class="md-side-title">Base de connaissances</div>', unsafe_allow_html=True)
     if stats:
         t = stats["types"]
@@ -227,10 +227,13 @@ with st.sidebar:
                 st.write(f"Supprimer **{name}** de la base ? Ses passages, tableaux, images et "
                          "le fichier PDF seront effacés.")
                 if st.button("Supprimer définitivement", key=f"del_{name}", type="primary"):
-                    with st.spinner("Suppression..."):
-                        client.supprimer(name)
-                    get_stats.clear()
-                    st.rerun()
+                    try:
+                        with st.spinner("Suppression..."):
+                            client.supprimer(name, st.session_state.cle)
+                        get_stats.clear()
+                        st.rerun()
+                    except APIError as e:  # par exemple : un consultant n'a pas le droit de supprimer
+                        st.error(str(e))
     else:
         st.warning(f"Base injoignable : vérifiez que Docker ({BASE}) est lancé.")
 
@@ -382,7 +385,7 @@ if entry:
                     st.write("Extraction du texte, des tableaux et des images")
                     st.write(f"Descriptions des images par {VISION_MODEL} (1 à 3 min par image sur CPU)")
                     st.write("Vecteurs BGE-M3 et CLIP")
-                    bilan = client.indexer(pdf_file.name, pdf_file.getvalue())
+                    bilan = client.indexer(pdf_file.name, pdf_file.getvalue(), st.session_state.cle)
                     status.update(label="Document indexé", state="complete")
                 done = (f"Document **{pdf_file.name}** indexé en {bilan['secondes']} s : "
                         f"{bilan.get('texte', 0)} passages, {bilan.get('tableau', 0)} tableaux, "

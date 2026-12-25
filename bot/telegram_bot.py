@@ -6,6 +6,9 @@ Lancement (l'API doit tourner : uvicorn api:app --port 8000) :
 Le jeton du bot (donné par @BotFather) se met dans le fichier .env : TELEGRAM_BOT_TOKEN=...
 Le bot fonctionne en « long polling » : il va chercher les messages chez Telegram, aucune adresse
 publique n'est nécessaire. Il ne répond qu'en conversation privée.
+
+Commandes (celles proposées par la feuille de route) : /start, /ask, /analyze, /history, /tickets,
+/create_ticket, /approve, /cancel ; plus /connexion, /moi, /deconnexion et /aide.
 """
 import asyncio
 import contextlib
@@ -22,10 +25,12 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 from app import client as api_client
 from app.client import APIError
 from app.config import API_URL  # charge aussi le fichier .env
+from app.journaux import installer_filtre
 from bot.service import ACCUEIL, AIDE, Reponse, ServiceBot, carte_brouillon
 
 logging.basicConfig(format="%(asctime)s  %(levelname)s  %(message)s", level=logging.INFO)
-logging.getLogger("httpx").setLevel(logging.WARNING)  # sinon une ligne par appel à Telegram
+logging.getLogger("httpx").setLevel(logging.WARNING)  # sinon une ligne par appel à Telegram (avec le jeton)
+installer_filtre()  # le jeton du bot et les clés n'apparaissent jamais dans les journaux
 log = logging.getLogger("maintidoc.bot")
 
 SERVICE = ServiceBot()
@@ -82,22 +87,36 @@ async def deconnexion(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 # ---------- Questions (texte ou photo) ----------
-async def traiter(update: Update, question: str, photo: tuple[str, bytes] | None = None) -> None:
-    tid = update.effective_user.id
-    if tid not in SERVICE.sessions:
-        await update.message.reply_text("🔒 Reliez d'abord votre compte : <code>/connexion votre-cle</code>",
-                                        parse_mode=HTML)
-        return
-    attente = await update.message.reply_text("⏳ Je cherche… (1 à 3 minutes)")
+async def avec_attente(update: Update, fonction, *args, texte_attente: str = "⏳ Je cherche… (1 à 3 minutes)"):
+    """Lance un appel long dans un fil séparé, avec un message d'attente et « en train d'écrire… »."""
+    attente = await update.message.reply_text(texte_attente)
     fin = asyncio.Event()
     tache = asyncio.create_task(ecrit(update.effective_chat, fin))
     try:
-        r = await asyncio.to_thread(SERVICE.demander, tid, question, photo)
+        return await asyncio.to_thread(fonction, *args)
     finally:
         fin.set()
         await tache
         with contextlib.suppress(TelegramError):
             await attente.delete()
+
+
+async def non_connecte(update: Update) -> bool:
+    if update.effective_user.id in SERVICE.sessions:
+        return False
+    await update.message.reply_text("🔒 Reliez d'abord votre compte : <code>/connexion votre-cle</code>",
+                                    parse_mode=HTML)
+    return True
+
+
+async def traiter(update: Update, question: str, photo: tuple[str, bytes] | None = None) -> None:
+    if await non_connecte(update):
+        return
+    if not question:
+        await update.message.reply_text("Écrivez votre question, par exemple : <code>/ask Quel est le débit "
+                                        "nominal de la pompe HM-160 ?</code>", parse_mode=HTML)
+        return
+    r = await avec_attente(update, SERVICE.demander, update.effective_user.id, question, photo)
     await envoyer(update.message, r)
 
 
@@ -105,9 +124,77 @@ async def texte(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await traiter(update, update.message.text.strip())
 
 
+async def ask(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/ask question : question documentaire."""
+    await traiter(update, " ".join(context.args or []))
+
+
+async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/analyze : explique comment envoyer une photo à analyser."""
+    await update.message.reply_text(
+        "📷 Envoyez la <b>photo</b> (bouton 📎 puis Galerie ou Appareil photo), avec votre question en "
+        "<b>légende</b>, par exemple : <i>Quelle pièce est-ce ?</i>\nSans légende, je cherche la figure des "
+        "documents qui ressemble le plus à la photo.", parse_mode=HTML)
+
+
+async def history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/history P2 : historique et tickets ouverts d'un équipement."""
+    if await non_connecte(update):
+        return
+    r = await asyncio.to_thread(SERVICE.consulter, update.effective_user.id, " ".join(context.args or []))
+    await envoyer(update.message, r)
+
+
+async def tickets(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/tickets P2 : tickets ouverts d'un équipement."""
+    if await non_connecte(update):
+        return
+    r = await asyncio.to_thread(SERVICE.consulter, update.effective_user.id, " ".join(context.args or []), False)
+    await envoyer(update.message, r)
+
+
+async def create_ticket(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/create_ticket P1 : description  ->  brouillon à approuver."""
+    if await non_connecte(update):
+        return
+    r = await avec_attente(update, SERVICE.creer_ticket, update.effective_user.id, " ".join(context.args or []),
+                           texte_attente="⏳ Je prépare le brouillon… (1 à 3 minutes)")
+    await envoyer(update.message, r)
+
+
+async def apres_decision(message, tid: int, r: Reponse) -> None:
+    """Résultat d'une décision (bouton, /approve ou /cancel) puis fiche PDF du ticket créé."""
+    await envoyer(message, r)
+    if r.ticket_id:
+        try:
+            pdf = await asyncio.to_thread(SERVICE.fiche_pdf, tid, r.ticket_id)
+            await message.reply_document(InputFile(pdf, filename=f"{r.ticket_id}.pdf"),
+                                         caption=f"Fiche du ticket {r.ticket_id}")
+        except APIError as e:
+            await message.reply_text(f"⚠️ {e}")
+
+
+async def approve(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/approve : approuve le contenu exact du brouillon en attente."""
+    if await non_connecte(update):
+        return
+    tid = update.effective_user.id
+    r = await avec_attente(update, SERVICE.decider_en_attente, tid, True,
+                           texte_attente="⏳ Création du ticket par le serveur MCP…")
+    await apres_decision(update.message, tid, r)
+
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/cancel : annule le brouillon en attente (rien n'est créé)."""
+    if await non_connecte(update):
+        return
+    tid = update.effective_user.id
+    r = await asyncio.to_thread(SERVICE.decider_en_attente, tid, False)
+    await apres_decision(update.message, tid, r)
+
+
 async def photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if update.effective_user.id not in SERVICE.sessions:
-        await traiter(update, "")  # renvoie le message « reliez votre compte »
+    if await non_connecte(update):
         return
     fichier = await update.message.photo[-1].get_file()  # la plus grande taille
     contenu = bytes(await fichier.download_as_bytearray())
@@ -132,14 +219,7 @@ async def decision(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         nom = SERVICE.sessions[tid].utilisateur["nom"] if tid in SERVICE.sessions else ""
         await requete.edit_message_text(carte + (f"\n\n✅ Approuvé par {nom}" if approuve else "\n\n✖ Refusé"),
                                         parse_mode=HTML)
-    await envoyer(requete.message, r)
-    if r.ticket_id:  # fiche PDF du ticket créé
-        try:
-            pdf = await asyncio.to_thread(SERVICE.fiche_pdf, tid, r.ticket_id)
-            await requete.message.reply_document(InputFile(pdf, filename=f"{r.ticket_id}.pdf"),
-                                                 caption=f"Fiche du ticket {r.ticket_id}")
-        except APIError as e:
-            await requete.message.reply_text(f"⚠️ {e}")
+    await apres_decision(requete.message, tid, r)
 
 
 async def autre(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -156,8 +236,15 @@ async def erreur(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def au_demarrage(app: Application) -> None:
     await app.bot.set_my_commands([
         BotCommand("connexion", "Relier votre compte MaintiDoc"),
+        BotCommand("ask", "Question sur la documentation"),
+        BotCommand("analyze", "Analyser une photo"),
+        BotCommand("history", "Historique d'un équipement (ex. /history P2)"),
+        BotCommand("tickets", "Tickets ouverts (ex. /tickets P2)"),
+        BotCommand("create_ticket", "Préparer un ticket (ex. /create_ticket P1 : fuite)"),
+        BotCommand("approve", "Approuver le brouillon en attente"),
+        BotCommand("cancel", "Annuler le brouillon en attente"),
         BotCommand("moi", "Compte connecté"),
-        BotCommand("aide", "Exemples de questions"),
+        BotCommand("aide", "Aide et exemples"),
         BotCommand("deconnexion", "Oublier votre clé"),
     ])
     moi_bot = await app.bot.get_me()
@@ -173,6 +260,9 @@ def construire(jeton: str) -> Application:
     app.add_handler(CommandHandler("connexion", connexion, filters=PRIVE))
     app.add_handler(CommandHandler("moi", moi, filters=PRIVE))
     app.add_handler(CommandHandler("deconnexion", deconnexion, filters=PRIVE))
+    for nom, fonction in [("ask", ask), ("analyze", analyze), ("history", history), ("tickets", tickets),
+                          ("create_ticket", create_ticket), ("approve", approve), ("cancel", cancel)]:
+        app.add_handler(CommandHandler(nom, fonction, filters=PRIVE))
     app.add_handler(MessageHandler(PRIVE & filters.TEXT & ~filters.COMMAND, texte))
     app.add_handler(MessageHandler(PRIVE & filters.PHOTO, photo))
     app.add_handler(CallbackQueryHandler(decision, pattern=r"^(ok|non):"))

@@ -23,8 +23,10 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langchain_ollama import ChatOllama
 
+from app.autorisations import document_autorise, filtrer
 from app.clip_images import search_by_image, search_images_clip
 from app.config import LLM_MODEL, LLM_HAS_THINKING, OLLAMA_HOST
+from app.garde_fous import CONSIGNE_DONNEES_NON_FIABLES, neutraliser
 from app.describe import cached_description
 from app.indexing import inventory, page_chunks, search
 
@@ -53,12 +55,13 @@ Rules:
 - Answer in the same language as the question: a question in French gets an answer in French,
   a question in English gets an answer in English.
 - At the end of your answer, add one last line: "Sources : " followed by the numbers of the
-  excerpts you used, for example "Sources : [1], [3]"."""
+  excerpts you used, for example "Sources : [1], [3]".
+""" + CONSIGNE_DONNEES_NON_FIABLES
 
 # État de la question en cours (remis à zéro à chaque question)
 _found: list[dict] = []       # extraits numérotés [1], [2]...
 _trace: list[dict] = []       # étapes de l'agent (outil, argument, résultat)
-_state = {"source": None, "photo": None, "chars": 0}
+_state = {"source": None, "photo": None, "chars": 0, "role": None}
 
 
 # ---------- Gestion du contexte ----------
@@ -66,7 +69,8 @@ def _add(sources: list[dict]) -> tuple[str, int]:
     """Numérote les nouveaux extraits (sans doublons, dans la limite du budget) et les renvoie en texte."""
     known = {(s["source"], s["page"], s["text"]) for s in _found}
     lines, added = [], 0
-    for s in sources:
+    for s in filtrer(sources, _state["role"]):  # étape 4 : documents non autorisés pour ce rôle retirés
+        s["text"] = neutraliser(s["text"])      # étape 4 : instructions cachées dans un document retirées
         if (s["source"], s["page"], s["text"]) in known:
             continue
         text = s["text"] if len(s["text"]) <= EXCERPT_MAX else s["text"][:EXCERPT_MAX] + " [...]"
@@ -170,6 +174,10 @@ def lire_page(page: int) -> str:
 def inventaire_document() -> str:
     """List the tables and figures of the document, with their page and caption."""
     inv = inventory(_state["source"])
+    if _state["role"]:  # étape 4 : on ne liste pas les documents non autorisés pour ce rôle
+        inv["documents"] = [d for d in inv["documents"] if document_autorise(d, _state["role"])]
+        inv["tableaux"] = [t for t in inv["tableaux"] if document_autorise(t[0], _state["role"])]
+        inv["figures"] = [f for f in inv["figures"] if document_autorise(f[0], _state["role"])]
     lines = [f"Documents: {', '.join(inv['documents'])} ({inv['pages']} pages, {inv['passages']} text passages)",
              f"Tables ({len(inv['tableaux'])}):"]
     lines += [f"- page {p}: {c}" for _, p, c in inv["tableaux"]]
@@ -198,14 +206,15 @@ def get_agent():
 
 
 def ask(question: str, history: list[dict] | None = None, source: str | None = None,
-        photo: str | None = None) -> dict:
+        photo: str | None = None, role: str | None = None) -> dict:
     """Pose la question à l'agent.
     history : échanges précédents [{"role": "user"/"assistant", "content": "..."}]
     source  : nom du PDF dans lequel chercher (None = tous les documents)
-    photo   : chemin d'une photo jointe à la question (recherche image -> image)"""
+    photo   : chemin d'une photo jointe à la question (recherche image -> image)
+    role    : rôle de l'utilisateur ; les documents qu'il n'a pas le droit de lire sont exclus (étape 4)"""
     _found.clear()
     _trace.clear()
-    _state.update(source=source, photo=photo, chars=0)
+    _state.update(source=source, photo=photo, chars=0, role=role)
 
     messages = []
     for turn in (history or [])[-2 * HISTORY_TURNS:]:
@@ -227,7 +236,7 @@ def ask(question: str, history: list[dict] | None = None, source: str | None = N
     if not _trace or not text:
         # Secours : aucun outil utilisé ou pas de réponse -> RAG simple
         from app.rag import answer
-        result = answer(question, source=source)
+        result = answer(question, source=source, role=role)
         result["tools"] = ["RAG simple (secours)"]
         result["trace"] = list(_trace) + [{"outil": "RAG simple", "argument": question,
                                            "resultat": f"{len(result['sources'])} extrait(s)"}]

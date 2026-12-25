@@ -7,7 +7,7 @@ Tables :
   tickets        demandes d'intervention (ouvertes ou fermées)
   journal        trace de chaque appel d'outil (qui, quoi, quand, résultat)
 
-Toutes les données sont fictives et cohérentes avec les 10 PDF du corpus.
+Toutes les données sont fictives et cohérentes avec les PDF du corpus.
 La base est créée automatiquement au premier lancement (data/maintenance.db).
 """
 import hashlib
@@ -23,7 +23,7 @@ DB_PATH = Path(os.getenv("MAINTIDOC_DB", str(ROOT / "data" / "maintenance.db")))
 
 # Rôles et droits (vérifiés côté serveur à chaque appel)
 PERMISSIONS = {
-    "technicien": {"lire_historique", "lire_tickets", "creer_ticket"},
+    "technicien": {"lire_historique", "lire_tickets", "creer_ticket", "gerer_documents"},
     "consultant": {"lire_historique", "lire_tickets"},
 }
 
