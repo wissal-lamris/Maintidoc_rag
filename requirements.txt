@@ -1,24 +1,27 @@
-torch
-llama-index-core
-llama-index-vector-stores-qdrant
-llama-index-embeddings-huggingface
-sentence-transformers
-pillow
-pymupdf4llm
-python-dotenv
-ollama
-langchain
-langchain-ollama
-streamlit
-fastapi
-uvicorn
-python-multipart
-requests
-# Étape 3 : workflow, serveur et client MCP, tests
-langgraph
+# Bibliothèques de MaintiDoc, versions exactes (celles des tests du projet, Python 3.13).
+# Installation :  pip install -r requirements.txt -c constraints.txt
+# constraints.txt fixe aussi les versions des dépendances indirectes (installation reproductible).
+torch==2.15.0
+llama-index-core==0.14.26
+llama-index-vector-stores-qdrant==0.11.0
+llama-index-embeddings-huggingface==0.9.0
+sentence-transformers==6.3.0
+pillow==13.0.0
+pymupdf4llm==2.2
+python-dotenv==1.2.4
+ollama==0.6.3
+langchain==1.5.2
+langchain-ollama==1.2.0
+streamlit==1.67.0
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34
+requests==2.34.2
+# Étape 3 : workflow, serveur et client MCP, tests, fiche PDF
+langgraph==1.2.24
 mcp==1.30.0
-pytest
-httpx
-reportlab
+pytest==9.2.0
+httpx==0.28.1
+reportlab==5.1.3
 # Étape 4 : bot Telegram
 python-telegram-bot==22.8

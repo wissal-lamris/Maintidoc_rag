@@ -11,7 +11,7 @@ et prépare des tickets qui ne sont créés **qu'après une approbation humaine*
 | 1. Socle documentaire et RAG | ✅ extraction, BGE-M3, Qdrant, agent LangChain, API FastAPI, interface Streamlit |
 | 2. Multimodalité et fine-tuning | 🟡 multimodalité faite (Qwen2.5-VL, CLIP, recherche par photo) ; fine-tuning du reranker à venir |
 | 3. Orchestration agentique et MCP | ✅ workflow LangGraph, serveur et client MCP, approbation humaine, idempotence (voir plus bas) |
-| 4. Bot, sécurité et déploiement | 🟡 bot Telegram et sécurité faits (voir plus bas) ; Docker Compose et évaluation à venir |
+| 4. Bot, sécurité et déploiement | 🟡 bot Telegram, sécurité et Docker Compose faits (voir plus bas) ; évaluation à venir |
 
 ## Corpus de test : la station de pompage SP-Oulad Saleh
 
@@ -82,6 +82,7 @@ app/
   autorisations.py étape 4 : documents réservés à certains rôles (filtrés avant le modèle)
   limites.py       étape 4 : limite de requêtes par utilisateur, taille et type des fichiers
   journaux.py      étape 4 : masquage des clés et des jetons dans les journaux
+  versions.py      étape 4 : versions des modèles et des prompts (affichées par GET /sante)
   mcp_client.py    étape 3 : client MCP (transport stdio) qui appelle le serveur de maintenance
   client.py        client de l'API, utilisé par l'interface
 mcp_server/        étape 3 : serveur MCP « maintenance »
@@ -97,15 +98,19 @@ scripts/           scripts de test de chaque étape
 evaluation/        jeu de questions, script d'évaluation et rapport des résultats
 streamlit_app.py   interface utilisateur
 .streamlit/        thème de l'interface
-docker-compose.yml base Qdrant
+docker-compose.yml Qdrant, API, interface et bot (étape 4)
+Dockerfile         image de l'application (API, interface et bot)
 ```
 
 ## Installation
 
-Prérequis : Python 3.11 ou plus, Docker, Ollama.
+Deux façons de lancer MaintiDoc : **avec Docker Compose** (une seule commande, voir
+[Déploiement avec Docker Compose](#étape-4--déploiement-avec-docker-compose)) ou **à la main**, ci-dessous.
+
+Prérequis : Python 3.13, Docker, Ollama.
 
 ```bash
-# 1. Base vectorielle Qdrant
+# 1. Base vectorielle Qdrant (seule)
 docker compose up -d
 
 # 2. Modèles Ollama
@@ -115,7 +120,7 @@ ollama pull qwen2.5vl:3b
 # 3. Environnement Python
 python -m venv .venv
 .venv\Scripts\activate          # Windows (Linux / macOS : source .venv/bin/activate)
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt
 copy .env.example .env          # Linux / macOS : cp .env.example .env
 ```
 
@@ -270,7 +275,7 @@ Ils se choisissent dans la barre latérale de l'interface.
 ### Lancer et tester l'étape 3
 
 ```bash
-pip install -r requirements.txt           # ajoute mcp, langgraph et pytest
+pip install -r requirements.txt -c constraints.txt   # ajoute mcp, langgraph et pytest
 python -m scripts.init_maintenance        # crée la base de maintenance simulée (data/maintenance.db)
 python -m scripts.demo_ticket             # démonstration dans le terminal (Ollama ouvert)
 python -m pytest tests -v                 # tests automatiques (sans Ollama ni Qdrant)
@@ -359,6 +364,62 @@ document piégé, contrôle d'accès, limites, secrets), en plus des tests du se
 ```bash
 python -m pytest tests -q        # 91 tests, sans Ollama ni Qdrant
 ```
+
+## Étape 4 — Déploiement avec Docker Compose
+
+Toute l'application démarre avec **une seule commande**. Ollama (Qwen) reste installé sur le PC :
+les conteneurs le joignent par `host.docker.internal`.
+
+```
+                 PC (Windows)                                   Docker
+  Ollama :11434 (qwen3.5:4b, qwen2.5vl:3b)  ◄────  api :8000  ──►  qdrant :6333
+  navigateur  ──►  interface :8501  ──►  api                    bot Telegram ──►  api
+```
+
+| Service | Rôle | Adresse |
+|---|---|---|
+| `qdrant` | base vectorielle (image `qdrant/qdrant:v1.20.2`) | http://localhost:6333 |
+| `api` | API FastAPI, workflow LangGraph, serveur MCP | http://localhost:8000/docs |
+| `interface` | interface Streamlit | http://localhost:8501 |
+| `bot` | bot Telegram (jeton dans `.env`) | — |
+| `ollama` | facultatif (`--profile ollama`) : Ollama dans Docker, pour un PC où il n'est pas installé | — |
+
+### Guide d'installation
+
+1. Installer **Docker Desktop** et **Ollama**, puis télécharger les modèles :
+   `ollama pull qwen3.5:4b` et `ollama pull qwen2.5vl:3b`.
+2. Copier `.env.example` en `.env` et le compléter (secret d'approbation, jeton du bot Telegram).
+3. Lancer tout MaintiDoc :
+
+```bash
+docker compose --profile app up -d --build     # la 1re fois : 10 à 20 min (construction de l'image)
+docker compose --profile app ps                # les 4 services doivent être « running » (api : « healthy »)
+```
+
+4. Ouvrir **http://localhost:8501**. Pour indexer les PDF (la 1re fois seulement) :
+   `docker compose exec api python -m scripts.index_pdf` puis `docker compose exec api python -m scripts.index_clip`.
+5. Arrêter : `docker compose --profile app stop` (les données sont conservées).
+
+Choix de déploiement :
+- **une seule image** pour l'API, l'interface et le bot (seule la commande change) ; PyTorch en version CPU ;
+- **rien de secret ni de lourd dans l'image** : le `.env` est lu au lancement, les données (`data/`) et les modèles
+  Hugging Face (`.hf_cache/`) restent sur le PC et sont montés dans les conteneurs ;
+- ports ouverts **uniquement sur la machine** (`127.0.0.1`), utilisateur **sans droits d'administrateur** dans l'image ;
+- l'interface attend que l'API soit prête (contrôle de santé sur `/sante`).
+
+### Versions
+
+| Quoi | Version | Où |
+|---|---|---|
+| Bibliothèques Python | versions exactes (directes et indirectes) | `requirements.txt`, `constraints.txt` |
+| Python, PyTorch (CPU) | 3.13, 2.15.0 | `Dockerfile` |
+| Qdrant, Ollama (facultatif) | `v1.20.2`, `0.40.21` | `docker-compose.yml` |
+| LLM | `qwen3.5:4b` (empreinte `d8b0f5e9760c`) | `.env`, `app/versions.py` |
+| Vision | `qwen2.5vl:3b` (empreinte `fb90415cde1e`) | `.env`, `app/versions.py` |
+| Embeddings | `BAAI/bge-m3` (texte), `clip-ViT-B-32` (images) | `.env` |
+| Prompts | version datée `VERSION_PROMPTS` | `app/versions.py` (consignes dans `app/agent.py`, `app/rag.py`, `app/workflow.py`, `app/describe.py`) |
+
+`GET /sante` renvoie ces versions, pour relier chaque résultat à la configuration exacte qui l'a produit.
 
 ## Limites connues
 

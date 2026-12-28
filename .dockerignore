@@ -1,0 +1,13 @@
+# Rien de secret, de lourd ou de personnel dans l'image Docker
+.env
+.git
+.venv
+venv*
+__pycache__
+*.pyc
+.pytest_cache
+.hf_cache
+data
+*.zip
+*.db
+docs/screenshots

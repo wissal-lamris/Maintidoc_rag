@@ -3,7 +3,7 @@ import json
 
 import requests
 
-from app.config import API_URL
+from app.config import API_URL, PUBLIC_API_URL
 
 QUESTION_TIMEOUT = 900   # une réponse de l'agent peut prendre plusieurs minutes sur CPU
 INDEX_TIMEOUT = 3600     # l'indexation d'un PDF avec beaucoup d'images peut être longue
@@ -17,7 +17,8 @@ def _call(method: str, path: str, timeout: float = 30, **kwargs):
     try:
         response = requests.request(method, f"{API_URL}{path}", timeout=(5, timeout), **kwargs)
     except requests.ConnectionError as e:
-        raise APIError(f"L'API ne répond pas sur {API_URL}. Lancez-la avec : uvicorn api:app --port 8000") from e
+        raise APIError(f"L'API ne répond pas sur {API_URL}. Lancez-la avec : uvicorn api:app --port 8000 "
+                       "(ou : docker compose up)") from e
     except requests.Timeout as e:
         raise APIError("L'API met trop de temps à répondre (premier chargement des modèles ou Qwen occupé). "
                        "Patientez un peu, puis rechargez la page.") from e
@@ -101,4 +102,4 @@ def ticket_pdf(ticket_id: str, cle: str) -> bytes:
 
 def url_fichier(chemin: str) -> str:
     """Adresse d'une image servie par l'API (figure extraite ou photo jointe)."""
-    return f"{API_URL}/fichiers/{chemin}"
+    return f"{PUBLIC_API_URL}/fichiers/{chemin}"

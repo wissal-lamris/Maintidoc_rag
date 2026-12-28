@@ -1,5 +1,33 @@
-# Base vectorielle Qdrant de MaintiDoc.
-# Lancement : docker compose up -d      Arrêt : docker compose stop
+# MaintiDoc avec Docker Compose.
+#
+#   docker compose --profile app up -d --build   TOUTE l'application (Qdrant, API, interface, bot) ;
+#                                                la 1re fois, la construction de l'image prend 10 à 20 min
+#   docker compose up -d                         Qdrant seul (pour lancer l'API et l'interface à la main)
+#   docker compose --profile app ps              état des services
+#   docker compose logs -f api                   journal d'un service (api, interface, bot, qdrant)
+#   docker compose --profile app stop            arrête tout (les données sont conservées)
+#
+# Ollama (Qwen) tourne sur le PC, en dehors de Docker : les conteneurs le joignent par host.docker.internal.
+# Variante sans Ollama installé sur le PC : docker compose --profile ollama up -d (voir le service « ollama »).
+# Le fichier .env (clés, jeton du bot, secret d'approbation) est lu au lancement : il n'est jamais copié dans l'image.
+
+x-maintidoc: &maintidoc
+  build: .
+  image: maintidoc:1.0
+  env_file: .env
+  environment:
+    QDRANT_URL: http://qdrant:6333
+    OLLAMA_HOST: ${OLLAMA_HOST_DOCKER:-http://host.docker.internal:11434}
+    API_URL: http://api:8000
+    PUBLIC_API_URL: http://localhost:8000
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ./data:/app/data             # PDF, images extraites, photos, base de maintenance (conservés sur le PC)
+    - ./.hf_cache:/app/.hf_cache   # modèles BGE-M3 et CLIP déjà téléchargés (pas de nouveau téléchargement)
+  restart: unless-stopped
+  profiles: ["app"]
+
 services:
   qdrant:
     image: qdrant/qdrant:v1.20.2
@@ -10,5 +38,53 @@ services:
       - qdrant_data:/qdrant/storage   # les vecteurs sont conservés même si le conteneur est supprimé
     restart: unless-stopped
 
+  api:
+    <<: *maintidoc
+    container_name: maintidoc-api
+    command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - qdrant
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/sante', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  interface:
+    <<: *maintidoc
+    container_name: maintidoc-interface
+    command: ["streamlit", "run", "streamlit_app.py", "--server.address", "0.0.0.0", "--server.port", "8501",
+              "--server.headless", "true"]
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  bot:
+    <<: *maintidoc
+    container_name: maintidoc-bot
+    command: ["python", "-m", "bot.telegram_bot"]
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: on-failure:3   # sans TELEGRAM_BOT_TOKEN dans .env, le bot s'arrête après 3 essais
+
+  # Facultatif : Ollama dans Docker, pour un PC où il n'est pas installé.
+  #   1. dans .env : OLLAMA_HOST_DOCKER=http://ollama:11434
+  #   2. docker compose --profile ollama up -d
+  #   3. docker compose exec ollama ollama pull qwen3.5:4b   (puis qwen2.5vl:3b)
+  ollama:
+    image: ollama/ollama:0.40.21
+    container_name: maintidoc-ollama
+    profiles: ["ollama"]
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+
 volumes:
   qdrant_data:
+  ollama_models:

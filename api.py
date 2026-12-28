@@ -89,8 +89,9 @@ def _enregistrer_photo(photo: UploadFile | None) -> Path | None:
 @app.get("/sante")
 def sante():
     """Vérifie que l'API tourne et indique la configuration utilisée."""
+    from app.versions import versions
     return {"statut": "ok", "base_vectorielle": "Qdrant", "llm": LLM_MODEL, "vision": VISION_MODEL,
-            "workflow": "LangGraph", "mcp": "maintidoc-maintenance"}
+            "workflow": "LangGraph", "mcp": "maintidoc-maintenance", "versions": versions()}
 
 
 @app.get("/documents")

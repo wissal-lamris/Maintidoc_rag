@@ -17,6 +17,9 @@ IMAGE_DIR = ROOT / "data" / "images"
 
 # Adresse de l'API FastAPI (utilisée par l'interface Streamlit)
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000")
+# Adresse de l'API vue par le NAVIGATEUR (images affichées dans l'interface). Avec Docker, l'interface
+# parle à l'API par http://api:8000, mais le navigateur, lui, passe par http://localhost:8000.
+PUBLIC_API_URL = os.getenv("PUBLIC_API_URL", API_URL)
 
 # Base vectorielle Qdrant (lancée avec Docker)
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
