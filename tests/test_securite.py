@@ -235,3 +235,8 @@ def test_filtre_sur_les_journaux(caplog):
     with caplog.at_level(logging.INFO):
         journal.info("Connexion avec la clé %s", "cle-demo-youssef")
     assert "cle-demo-youssef" not in caplog.text and "***" in caplog.text
+
+
+def test_recherche_exige_une_cle():
+    assert client.post("/recherche", data={"question": "Débit nominal ?"}).status_code == 401
+    assert client.post("/recherche", data={"question": "a" * 2001}, headers=H_AHMED).status_code == 422

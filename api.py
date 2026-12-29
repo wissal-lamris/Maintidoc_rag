@@ -106,6 +106,21 @@ def documents(auth: tuple = Depends(utilisateur_connecte)):
     return stats
 
 
+@app.post("/recherche")
+def recherche(question: str = Form(...), top_k: int = Form(4), auth: tuple = Depends(utilisateur_connecte)):
+    """Recherche seule (BGE-M3 + Qdrant, sans modèle de langage) : les passages les plus proches de la question,
+    parmi les documents autorisés pour le rôle. Utilisée par l'évaluation (qualité de la recherche)."""
+    _verifier_question(question, "", auth[0])
+    from app.indexing import search
+    role = auth[0]["role"]
+    resultats = []
+    for r in search(question, top_k=max(1, min(top_k, 10)) + 2):  # un peu plus, au cas où des passages sont filtrés
+        m = r.node.metadata
+        if document_autorise(m["source"], role):
+            resultats.append({"source": m["source"], "page": m["page"], "type": m["type"], "score": round(r.score, 4)})
+    return {"question": question, "resultats": resultats[:max(1, min(top_k, 10))]}
+
+
 @app.post("/documents")
 def indexer(pdf: UploadFile = File(...), auth: tuple = Depends(utilisateur_limite)):
     """Enregistre un PDF puis l'indexe : texte, tableaux, descriptions d'images (BGE-M3) et CLIP."""

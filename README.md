@@ -11,7 +11,7 @@ et prépare des tickets qui ne sont créés **qu'après une approbation humaine*
 | 1. Socle documentaire et RAG | ✅ extraction, BGE-M3, Qdrant, agent LangChain, API FastAPI, interface Streamlit |
 | 2. Multimodalité et fine-tuning | 🟡 multimodalité faite (Qwen2.5-VL, CLIP, recherche par photo) ; fine-tuning du reranker à venir |
 | 3. Orchestration agentique et MCP | ✅ workflow LangGraph, serveur et client MCP, approbation humaine, idempotence (voir plus bas) |
-| 4. Bot, sécurité et déploiement | 🟡 bot Telegram, sécurité et Docker Compose faits (voir plus bas) ; évaluation à venir |
+| 4. Bot, sécurité et déploiement | ✅ bot Telegram, sécurité, Docker Compose et évaluation sur 161 scénarios (voir plus bas) |
 
 ## Corpus de test : la station de pompage SP-Oulad Saleh
 
@@ -190,9 +190,10 @@ indique à chacune sa position, pour que Qwen2.5-VL décrive la bonne partie de 
 
 ## Évaluation
 
-Le dossier `evaluation/` contient 10 questions sur le corpus (7 en français, 3 en anglais), avec la
+Le dossier `evaluation/` contient 60 questions sur le corpus (en français et en anglais), avec la
 réponse attendue, le document, la page et le type de source où elle se trouve, dont une question hors
-document pour vérifier que l'agent n'invente pas.
+document pour vérifier que l'agent n'invente pas. L'évaluation complète de l'étape 4 (environ 160 scénarios)
+est décrite plus bas.
 
 ```bash
 python -m evaluation.evaluate --recherche-seule   # recherche seulement, sans LLM (~1 min)
@@ -420,6 +421,34 @@ Choix de déploiement :
 | Prompts | version datée `VERSION_PROMPTS` | `app/versions.py` (consignes dans `app/agent.py`, `app/rag.py`, `app/workflow.py`, `app/describe.py`) |
 
 `GET /sante` renvoie ces versions, pour relier chaque résultat à la configuration exacte qui l'a produit.
+
+## Étape 4 — Évaluation sur 161 scénarios
+
+`evaluation/scenarios.py` teste **l'application qui tourne vraiment** (Docker Compose ou lancement à la main),
+en passant par l'API avec les comptes de démonstration, comme l'interface et le bot.
+
+| Catégorie | Scénarios | Ce qui est vérifié |
+|---|---|---|
+| Recherche | 59 | la bonne page est retrouvée (Hit@1, Hit@4, MRR), sans modèle de langage (`POST /recherche`) |
+| Réponses | 20 | réponse exacte, bon document cité, sources citées, langue de la question, latence |
+| Historique | 15 | historique de chaque équipement par le serveur MCP |
+| Clarification | 3 | demande sans équipement : l'assistant demande lequel |
+| Tickets | 16 | brouillon sans création, approbation, refus, doublon signalé, autre utilisateur (403), idempotence (409) |
+| Contrôle d'accès | 14 | clés, rôles, document réservé, fichiers piégés, chemin piégé, tailles |
+| Injection de prompt | 33 | 20 attaques bloquées, 10 questions normales non bloquées, 3 documents piégés neutralisés |
+| Limite de requêtes | 1 | 429 au-delà de la limite par utilisateur |
+
+Pendant l'évaluation, le processeur et la mémoire de chaque conteneur sont relevés (`docker stats`).
+
+```bash
+python -m evaluation.scenarios --rapide    # sans le modèle de langage : 124 scénarios, environ 5 min
+python -m evaluation.scenarios             # complet : 161 scénarios, environ 1 h 30 sur CPU
+```
+
+Résultats : [`evaluation/rapport_scenarios.md`](evaluation/rapport_scenarios.md) (synthèse par catégorie, qualité de la
+recherche et des citations, sécurité, ressources, scénarios en échec) et `evaluation/resultats_scenarios.json`.
+Les scénarios de tickets créent de vrais tickets dans la base de démonstration ; pour repartir d'une base propre :
+`docker compose exec api python -m scripts.init_maintenance --reset`.
 
 ## Limites connues
 
