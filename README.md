@@ -9,7 +9,7 @@ et prépare des tickets qui ne sont créés **qu'après une approbation humaine*
 | Étape de la feuille de route | État |
 |---|---|
 | 1. Socle documentaire et RAG | ✅ extraction, BGE-M3, Qdrant, agent LangChain, API FastAPI, interface Streamlit |
-| 2. Multimodalité et fine-tuning | 🟡 multimodalité faite (Qwen2.5-VL, CLIP, recherche par photo) ; fine-tuning du reranker à venir |
+| 2. Multimodalité et fine-tuning | ✅ multimodalité (Qwen2.5-VL, CLIP, recherche par photo), recherche hybride RRF et reranker fine-tuné sur Colab |
 | 3. Orchestration agentique et MCP | ✅ workflow LangGraph, serveur et client MCP, approbation humaine, idempotence (voir plus bas) |
 | 4. Bot, sécurité et déploiement | ✅ bot Telegram, sécurité, Docker Compose et évaluation sur 161 scénarios (voir plus bas) |
 
@@ -83,6 +83,10 @@ app/
   limites.py       étape 4 : limite de requêtes par utilisateur, taille et type des fichiers
   journaux.py      étape 4 : masquage des clés et des jetons dans les journaux
   versions.py      étape 4 : versions des modèles et des prompts (affichées par GET /sante)
+  recherche_hybride.py  étape 2 : BGE-M3 + BM25 fusionnés par RRF, puis reranker fine-tuné
+notebooks/
+  Etape_2_IA_multimodale_et_fine_tuning.ipynb   fine-tuning du reranker sur Google Colab (GPU)
+models/            reranker fine-tuné (téléchargé depuis Colab, non versionné : environ 450 Mo)
   mcp_client.py    étape 3 : client MCP (transport stdio) qui appelle le serveur de maintenance
   client.py        client de l'API, utilisé par l'interface
 mcp_server/        étape 3 : serveur MCP « maintenance »
@@ -205,6 +209,59 @@ Indicateurs mesurés :
 - **agent** : réponse juste (mots-clés attendus), langue de la question respectée, bon outil choisi, sources citées, temps de réponse.
 
 Les résultats sont écrits dans `evaluation/rapport.md` (lisible sur GitHub) et `evaluation/resultats.json`.
+
+## Étape 2 — Recherche hybride et reranker fine-tuné
+
+La recherche se fait en trois temps (`app/recherche_hybride.py`) :
+
+1. **BGE-M3** (Qdrant) trouve les passages qui ont le même **sens** que la question ;
+2. **BM25** trouve ceux qui contiennent les mêmes **mots** (utile pour les repères : « A05 », « HM-160 », « F-OH ») ;
+3. la fusion **RRF** (Reciprocal Rank Fusion, score = Σ 1 / (60 + rang)) mélange les deux listes, puis le
+   **reranker fine-tuné** relit les 12 meilleurs candidats avec la question et les remet dans l'ordre.
+
+### Fine-tuning sur Google Colab
+
+Le notebook [`notebooks/Etape_2_IA_multimodale_et_fine_tuning.ipynb`](notebooks/Etape_2_IA_multimodale_et_fine_tuning.ipynb)
+(GPU T4, environ 25 minutes) :
+
+- découpe les 10 PDF en 38 passages et fait écrire environ 300 questions d'entraînement par **Qwen2.5-1.5B-Instruct** ;
+- associe à chaque question son bon passage et des **négatifs difficiles** (passages proches mais faux, choisis par BGE-M3),
+  soit environ 1 500 exemples ;
+- entraîne le reranker multilingue **`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`** (118 M de paramètres, 2 époques,
+  taux d'apprentissage 2e-5, perte d'entropie croisée binaire) ;
+- compare avant / après sur les **59 questions réelles** de `evaluation/questions.json`, écrites à la main et jamais
+  utilisées pour l'entraînement.
+
+| Recherche (59 questions réelles) | nDCG@5 | MRR@10 | Hit@1 |
+|---|---|---|---|
+| BGE-M3 seul (avant l'étape 2) | 0,72 | 0,91 | 85 % |
+| BGE-M3 + reranker de base | 0,72 | 0,98 | 97 % |
+| **BGE-M3 + reranker fine-tuné** | **0,74** | **0,99** | **98 %** |
+
+![Comparaison avant / après fine-tuning](evaluation/finetuning/comparaison_reranker.png)
+
+Le reranker fait passer le bon passage en 1re position de 85 % à 98 % des questions. Le fine-tuning ajoute un gain plus
+petit que le reranker lui-même, car le reranker de base était déjà presque parfait sur ce petit jeu de questions ; le
+détail (question par question, historique d'entraînement) est dans `evaluation/finetuning/resultats_finetuning.json`.
+
+### Effet dans MaintiDoc
+
+Mesuré sur l'application en fonctionnement (Docker Compose, route `POST /recherche`, sur les passages indexés dans
+Qdrant) avec `python -m evaluation.scenarios --rapide`, avant et après l'ajout de la recherche hybride et du reranker :
+
+| Recherche dans MaintiDoc (59 questions) | Avant (BGE-M3 seul) | Après (RRF + reranker fine-tuné) |
+|---|---|---|
+| Bonne page dans les 4 premiers résultats (Hit@4) | 97 % | **100 %** |
+| Bonne page en 1re position (Hit@1) | 85 % | **97 %** |
+| Rang moyen inverse (MRR@4) | 0,90 | **0,98** |
+| Bon type de source (texte / tableau / image) | 92 % | **95 %** |
+
+Les deux questions que la recherche manquait (Q14 « volume de la bâche d'aspiration », Q15 « permutation des groupes »)
+sont maintenant retrouvées : 124 scénarios rapides sur 124 réussis.
+
+**Installer le modèle** : décompresser `reranker_maintidoc.zip` (téléchargé à la fin du notebook) dans `models/`,
+pour obtenir `models/reranker_maintidoc/`. Sans ce dossier, MaintiDoc fonctionne avec la fusion RRF seule.
+Réglages dans `.env` : `RERANKER=0` pour le désactiver, `RERANKER_CANDIDATS=12`.
 
 ## Étape 3 — Orchestration agentique et MCP
 

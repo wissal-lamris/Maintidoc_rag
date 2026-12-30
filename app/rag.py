@@ -14,7 +14,6 @@ from app.config import LLM_MODEL, LLM_HAS_THINKING, OLLAMA_HOST
 from app.describe import cached_description
 from app.autorisations import filtrer
 from app.garde_fous import CONSIGNE_DONNEES_NON_FIABLES, neutraliser
-from app.indexing import search
 
 TOP_K = 4        # nombre d'extraits ramenés par BGE-M3
 NUM_CTX = 8192   # taille de la "mémoire de lecture" de Qwen, en tokens (extraits + question + réponse)
@@ -33,12 +32,8 @@ Rules:
 
 def retrieve(question: str, top_k: int = TOP_K, source: str | None = None, role: str | None = None) -> list[dict]:
     """1. Récupérer les extraits utiles pour la question."""
-    sources = []
-    for r in search(question, top_k=top_k, source=source):
-        m = r.node.metadata
-        sources.append({"type": m["type"], "page": m["page"], "score": r.score, "via": "BGE-M3",
-                        "source": m["source"],
-                        "text": r.node.get_content(), "image_path": m.get("image_path")})
+    from app.recherche_hybride import rechercher  # étape 2 : BGE-M3 + BM25 (RRF) puis reranker fine-tuné
+    sources = rechercher(question, top_k=top_k, source=source)
 
     # CLIP : l'image qui ressemble le plus à la question, si elle n'est pas déjà dans les extraits
     known = {s["image_path"] for s in sources if s["image_path"]}

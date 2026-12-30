@@ -9,3 +9,6 @@ data/uploads/
 data/maintenance.db
 data/maintenance_test.db
 .pytest_cache/
+# Étape 2 : poids du reranker fine-tuné (environ 450 Mo, trop lourd pour GitHub) ; résultats dans evaluation/finetuning/
+models/
+evaluation/*_rapide.*

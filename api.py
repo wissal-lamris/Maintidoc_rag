@@ -108,16 +108,16 @@ def documents(auth: tuple = Depends(utilisateur_connecte)):
 
 @app.post("/recherche")
 def recherche(question: str = Form(...), top_k: int = Form(4), auth: tuple = Depends(utilisateur_connecte)):
-    """Recherche seule (BGE-M3 + Qdrant, sans modèle de langage) : les passages les plus proches de la question,
+    """Recherche seule (sans modèle de langage) : BGE-M3 + BM25 fusionnés par RRF, puis reranker fine-tuné,
     parmi les documents autorisés pour le rôle. Utilisée par l'évaluation (qualité de la recherche)."""
     _verifier_question(question, "", auth[0])
-    from app.indexing import search
+    from app.recherche_hybride import rechercher
     role = auth[0]["role"]
     resultats = []
-    for r in search(question, top_k=max(1, min(top_k, 10)) + 2):  # un peu plus, au cas où des passages sont filtrés
-        m = r.node.metadata
-        if document_autorise(m["source"], role):
-            resultats.append({"source": m["source"], "page": m["page"], "type": m["type"], "score": round(r.score, 4)})
+    for p in rechercher(question, top_k=max(1, min(top_k, 10)) + 2):  # un peu plus, au cas où des passages sont filtrés
+        if document_autorise(p["source"], role):
+            resultats.append({"source": p["source"], "page": p["page"], "type": p["type"],
+                              "score": round(float(p["score"]), 4), "via": p["via"]})
     return {"question": question, "resultats": resultats[:max(1, min(top_k, 10))]}
 
 

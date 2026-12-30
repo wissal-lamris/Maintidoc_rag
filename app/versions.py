@@ -29,5 +29,6 @@ def versions() -> dict:
             "vision": {"nom": VISION_MODEL, "empreinte": EMPREINTES_OLLAMA.get(VISION_MODEL, "voir ollama list")},
             "embeddings_texte": EMBED_MODEL,
             "embeddings_images": CLIP_MODEL,
+            "reranker": "models/reranker_maintidoc (mmarco-mMiniLMv2-L12-H384-v1 fine-tuné sur Colab)",
         },
     }

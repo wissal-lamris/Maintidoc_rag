@@ -25,6 +25,7 @@ x-maintidoc: &maintidoc
   volumes:
     - ./data:/app/data             # PDF, images extraites, photos, base de maintenance (conservés sur le PC)
     - ./.hf_cache:/app/.hf_cache   # modèles BGE-M3 et CLIP déjà téléchargés (pas de nouveau téléchargement)
+    - ./models:/app/models         # reranker fine-tuné sur Colab (étape 2)
   restart: unless-stopped
   profiles: ["app"]
 

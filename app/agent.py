@@ -28,7 +28,7 @@ from app.clip_images import search_by_image, search_images_clip
 from app.config import LLM_MODEL, LLM_HAS_THINKING, OLLAMA_HOST
 from app.garde_fous import CONSIGNE_DONNEES_NON_FIABLES, neutraliser
 from app.describe import cached_description
-from app.indexing import inventory, page_chunks, search
+from app.indexing import inventory, page_chunks
 
 NUM_CTX = 8192
 HISTORY_TURNS = 3        # échanges précédents gardés en mémoire
@@ -90,10 +90,9 @@ def _step(outil: str, argument: str, resultat: str) -> None:
 
 
 def _bge(requete: str, top_k: int, type_filter: str) -> list[dict]:
-    return [{"type": r.node.metadata["type"], "page": r.node.metadata["page"], "score": r.score,
-             "via": "BGE-M3", "source": r.node.metadata["source"], "text": r.node.get_content(),
-             "image_path": r.node.metadata.get("image_path")}
-            for r in search(requete, top_k=top_k, type_filter=type_filter, source=_state["source"])]
+    """Étape 2 : BGE-M3 + BM25 (fusion RRF), puis reranker fine-tuné (app/recherche_hybride.py)."""
+    from app.recherche_hybride import rechercher
+    return rechercher(requete, top_k=top_k, type_filter=type_filter, source=_state["source"])
 
 
 def _clip_source(score: float, node, via: str) -> dict:
