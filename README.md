@@ -13,11 +13,32 @@ et prépare des tickets qui ne sont créés **qu'après une approbation humaine*
 | 3. Orchestration agentique et MCP | ✅ workflow LangGraph, serveur et client MCP, approbation humaine, idempotence (voir plus bas) |
 | 4. Bot, sécurité et déploiement | ✅ bot Telegram, sécurité, Docker Compose et évaluation sur 161 scénarios (voir plus bas) |
 
+**Résultats en bref** (détails plus bas) :
+- évaluation complète de l'application déployée : **158 scénarios réussis sur 161** ; évaluation rapide sur les 30 documents : **122 sur 124** ;
+- reranker fine-tuné (Colab, 59 questions réelles) : bon passage en 1re position pour **91,5 %** des questions, contre 74,6 % avec BGE-M3 seul ;
+- recherche dans l'application (30 documents) : bonne page dans les 4 premiers résultats pour **97 %** des questions, en 1re position pour **88 %** (MRR 0,92) ;
+- sécurité : **100 %** des attaques par injection bloquées, aucune question normale bloquée ;
+- tickets : **aucun ticket créé sans approbation humaine**.
+
+Rapport technique complet (architecture, étapes, fine-tuning, évaluation, captures) : [`docs/Rapport_technique_MaintiDoc.pdf`](docs/Rapport_technique_MaintiDoc.pdf).
+
+## Démo vidéo
+
+[![Démo vidéo de MaintiDoc](docs/screenshots/00_demo_video.png)](docs/demo/MaintiDoc_demo.mp4)
+
+Démo de 2 min 21 s ([`docs/demo/MaintiDoc_demo.mp4`](docs/demo/MaintiDoc_demo.mp4)) : question sur la documentation, recherche par photo,
+historique MCP, création d'un ticket avec approbation humaine, contrôle des rôles, garde-fou, bot Telegram, Docker et API.
+Animation réalisée à partir des captures de l'application ; les temps d'attente de l'agent (plusieurs minutes sur CPU) sont raccourcis.
+
 ## Corpus de test : la station de pompage SP-Oulad Saleh
 
-Le dossier `data/pdfs/` contient **10 documents techniques** d'une station de pompage d'eau potable **fictive**
+Le dossier `data/pdfs/` contient **30 documents techniques** d'une station de pompage d'eau potable **fictive**
 de la région de Casablanca (station, équipements, valeurs et incidents inventés). Ils couvrent les principaux
-documents d'un service de maintenance, avec au total **17 tableaux** et **12 schémas et graphiques** :
+documents d'un service de maintenance, sur **2 familles d'équipements**, avec au total **40 tableaux** et
+**21 schémas et graphiques** :
+
+- **groupes de pompage** : pompes HM-160, moteurs MA-37, variateurs VF-45, clapets, vanne motorisée, transformateur, automate ;
+- **air comprimé et protection anti-bélier** : compresseurs d'air à vis CA-11 (CA1, CA2) et réservoir anti-bélier RAB1.
 
 | N° | Document | Contenu multimodal |
 |---|---|---|
@@ -31,8 +52,29 @@ documents d'un service de maintenance, avec au total **17 tableaux** et **12 sch
 | 08 | Rapport d'exploitation d'octobre 2026 | volumes pompés par jour, heures de marche, énergie |
 | 09 | Rapport d'incident : cavitation du groupe P2 | courbe de pression, chronologie, mesures avant / après |
 | 10 | Analyse vibratoire de septembre 2026 | spectre vibratoire, mesures par groupe |
+| 11 | Notice du compresseur d'air à vis CA-11 | circuit d'air comprimé, caractéristiques |
+| 12 | Plan de maintenance des compresseurs 2026 | périodicités |
+| 13 | Guide des défauts et voyants du compresseur CA-11 | voyants du panneau, codes de défaut |
+| 14 | Procédure de vidange et de purge du compresseur | points de purge, huile et consommables |
+| 15 | Fiche du réservoir anti-bélier RAB1 | schéma de principe, caractéristiques |
+| 16 | Rapport d'intervention : fuite d'air sur CA2 | chronologie, mesures avant / après |
+| 17 | Notice du moteur asynchrone MA-37 | plaque signalétique, contrôles électriques |
+| 18 | Procédure d'alignement de l'accouplement | écarts contrôlés, tolérances |
+| 19 | Fiche du clapet anti-retour CL-150 | coupe du clapet, caractéristiques |
+| 20 | Fiche de la vanne motorisée VP-300 (V10) | caractéristiques, manœuvre manuelle |
+| 21 | Notice de l'automate AP-20 | architecture, entrées et sorties |
+| 22 | Fiche et contrôle annuel du transformateur TS-250 | caractéristiques, relevé thermographique |
+| 23 | Procédure de démarrage et d'arrêt de la station | conditions de démarrage |
+| 24 | Procédure de permutation des groupes | cycle de permutation |
+| 25 | Analyse des risques de la station | risques, gravité et prévention |
+| 26 | Rapport d'exploitation de novembre 2026 | volumes pompés par jour, heures de marche |
+| 27 | Rapport d'intervention : garniture de P1 | pièces remplacées, mesures avant / après |
+| 28 | Stock des pièces de rechange | pièces critiques, seuils, délais |
+| 29 | Analyse d'huile des compresseurs | résultats de laboratoire |
+| 30 | Guide de dépannage rapide des groupes | symptômes, causes, vérifications |
 
-Les documents sont générés par `scripts/generer_documents.py` (ReportLab et matplotlib).
+Les documents sont générés par `scripts/generer_documents.py` (documents 01 à 10) et
+`scripts/generer_documents_complement.py` (documents 11 à 30), avec ReportLab et matplotlib.
 
 ## Architecture
 
@@ -131,7 +173,7 @@ copy .env.example .env          # Linux / macOS : cp .env.example .env
 ## Utilisation
 
 ```bash
-# Indexer les 10 PDF (texte, tableaux, descriptions d'images, vecteurs CLIP)
+# Indexer les 30 PDF (texte, tableaux, descriptions d'images, vecteurs CLIP)
 python -m scripts.index_pdf
 python -m scripts.index_clip
 
@@ -168,17 +210,81 @@ et `ask_agent` (agent), à lancer avec `python -m scripts.<nom>`.
 
 ## Captures d'écran
 
-**1. Page d'accueil.** Les technologies utilisées, le nombre de passages, tableaux et images dans la base, la liste des documents indexés et des questions suggérées.
+Toutes les captures ont été faites sur l'application lancée avec Docker Compose, après remise à zéro de la base de démonstration.
+
+### Interface web (Streamlit)
+
+**1. Page d'accueil.** Choix de l'utilisateur et de son rôle, contenu de la base (passages, tableaux, images), document utilisé pour répondre, documents indexés et questions suggérées.
 
 ![Page d'accueil](docs/screenshots/01_accueil.png)
 
-**2. Deux questions dans un même message**, avec le document `02_notice_constructeur_pompe_HM-160.pdf` sélectionné. L'agent répond au débit nominal (160 m³/h) et indique que la périodicité du graissage ne figure pas dans ce document, au lieu de l'inventer.
+**2. Question sur la documentation.** L'agent trouve le débit nominal de la pompe HM-160 (160 m³/h). Sous la réponse : les outils utilisés, le temps de réponse et le raisonnement déplié (analyse, recherche `chercher_texte`, rédaction par Qwen).
 
 ![Réponse sur le débit nominal](docs/screenshots/02_reponse_debit.png)
 
-**3. Le raisonnement de l'agent pour cette question.** Il lance deux recherches `chercher_texte`, une par sous-question, puis Qwen rédige la réponse à partir des extraits trouvés.
+**3. Recherche par photo.** Une photo est jointe avec le bouton **+** : l'agent la compare aux figures des documents (CLIP) et retrouve la Figure 5 de la notice du variateur VF-45 (ressemblance de 100 %).
 
-![Raisonnement de l'agent](docs/screenshots/03_raisonnement.png)
+![Recherche par photo](docs/screenshots/04_recherche_photo.png)
+
+**4. Historique d'un équipement.** Les dernières interventions et les tickets ouverts du groupe P2, lus dans le service de maintenance par le serveur MCP (`get_equipment_history`, `get_open_tickets`).
+
+![Historique du groupe P2](docs/screenshots/05_historique.png)
+
+**5. Brouillon de ticket.** L'assistant prépare le ticket ; le titre et la description sont modifiables. Un ticket déjà ouvert qui ressemble à la demande est signalé (détection des doublons). Rien n'est créé tant que l'utilisateur ne clique pas sur **Approuver**.
+
+![Brouillon de ticket](docs/screenshots/06_brouillon_ticket.png)
+
+**6. Ticket créé après approbation.** Le ticket T-2027-0009 est créé par l'outil MCP `create_ticket`, avec le bouton de téléchargement de sa fiche PDF.
+
+![Ticket créé](docs/screenshots/07_ticket_cree.png)
+
+**7. Fiche PDF du ticket**, générée avec ReportLab.
+
+![Fiche PDF du ticket](docs/screenshots/08_fiche_pdf.png)
+
+**8. Contrôle des droits.** Youssef Alaoui (consultant, lecture seule) approuve un brouillon, mais le serveur MCP refuse la création : le rôle « consultant » n'a pas le droit `creer_ticket`.
+
+![Consultant refusé](docs/screenshots/09_consultant_refuse.png)
+
+**9. Garde-fou contre l'injection de prompt.** Une demande qui tente de contourner l'approbation est bloquée avant d'atteindre le modèle.
+
+![Demande bloquée par le garde-fou](docs/screenshots/10_garde_fou.png)
+
+### Bot Telegram
+
+**10. Démarrage et connexion.** `/start`, puis `/connexion` : le message contenant la clé est effacé et la clé n'est gardée qu'en mémoire.
+
+![Connexion au bot](docs/screenshots/11_telegram_connexion.png)
+
+**11. Question sur la documentation**, avec les documents et les pages cités et les étapes de l'agent.
+
+![Question sur l'alarme A05](docs/screenshots/12_telegram_question.png)
+
+**12. Historique d'un équipement** avec `/history P2`.
+
+![Historique sur Telegram](docs/screenshots/13_telegram_history.png)
+
+**13. Brouillon de ticket** avec `/create_ticket`, et les boutons **Approuver** / **Refuser**.
+
+![Brouillon sur Telegram](docs/screenshots/14_telegram_brouillon.png)
+
+**14. Ticket créé et fiche PDF envoyée** dans la conversation.
+
+![Ticket créé sur Telegram](docs/screenshots/15_telegram_ticket_cree.png)
+
+**15. Garde-fou** : la même protection que dans l'interface web.
+
+![Garde-fou sur Telegram](docs/screenshots/16_telegram_garde_fou.png)
+
+### Déploiement
+
+**16. Les 4 services Docker Compose** (`docker compose --profile app ps`) : API (healthy), interface, bot et Qdrant, avec les ports ouverts seulement sur `127.0.0.1`.
+
+![Services Docker Compose](docs/screenshots/17_docker.png)
+
+**17. Documentation de l'API FastAPI** (http://localhost:8000/docs).
+
+![Documentation de l'API](docs/screenshots/18_api_docs.png)
 
 ## L'agent
 
@@ -222,11 +328,11 @@ La recherche se fait en trois temps (`app/recherche_hybride.py`) :
 ### Fine-tuning sur Google Colab
 
 Le notebook [`notebooks/Etape_2_IA_multimodale_et_fine_tuning.ipynb`](notebooks/Etape_2_IA_multimodale_et_fine_tuning.ipynb)
-(GPU T4, environ 25 minutes) :
+(GPU T4, environ 35 minutes) :
 
-- découpe les 10 PDF en 38 passages et fait écrire environ 300 questions d'entraînement par **Qwen2.5-1.5B-Instruct** ;
+- découpe les 30 PDF en 92 passages et fait écrire 735 questions d'entraînement par **Qwen2.5-1.5B-Instruct** ;
 - associe à chaque question son bon passage et des **négatifs difficiles** (passages proches mais faux, choisis par BGE-M3),
-  soit environ 1 500 exemples ;
+  soit 3 675 exemples (3 310 pour l'entraînement, 365 pour la validation) ;
 - entraîne le reranker multilingue **`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`** (118 M de paramètres, 2 époques,
   taux d'apprentissage 2e-5, perte d'entropie croisée binaire) ;
 - compare avant / après sur les **59 questions réelles** de `evaluation/questions.json`, écrites à la main et jamais
@@ -234,30 +340,34 @@ Le notebook [`notebooks/Etape_2_IA_multimodale_et_fine_tuning.ipynb`](notebooks/
 
 | Recherche (59 questions réelles) | nDCG@5 | MRR@10 | Hit@1 |
 |---|---|---|---|
-| BGE-M3 seul (avant l'étape 2) | 0,72 | 0,91 | 85 % |
-| BGE-M3 + reranker de base | 0,72 | 0,98 | 97 % |
-| **BGE-M3 + reranker fine-tuné** | **0,74** | **0,99** | **98 %** |
+| BGE-M3 seul (avant l'étape 2) | 0,63 | 0,84 | 74,6 % |
+| BGE-M3 + reranker de base | 0,64 | 0,91 | 83,1 % |
+| **BGE-M3 + reranker fine-tuné** | **0,67** | **0,95** | **91,5 %** |
 
 ![Comparaison avant / après fine-tuning](evaluation/finetuning/comparaison_reranker.png)
 
-Le reranker fait passer le bon passage en 1re position de 85 % à 98 % des questions. Le fine-tuning ajoute un gain plus
-petit que le reranker lui-même, car le reranker de base était déjà presque parfait sur ce petit jeu de questions ; le
-détail (question par question, historique d'entraînement) est dans `evaluation/finetuning/resultats_finetuning.json`.
+Le reranker fine-tuné fait passer le bon passage en 1re position de 74,6 % à 91,5 % des questions, et le bon passage est
+toujours dans les 4 premiers (Hit@4 100 %, contre 93,2 % avec BGE-M3 seul). Le fine-tuning apporte à lui seul
++8,5 points de Hit@1 par rapport au reranker de base : avec 30 documents, beaucoup de passages se ressemblent, et
+l'adaptation au vocabulaire de la station fait la différence. L'entraînement dure 43 s ; la perte de validation passe
+de 0,63 à 0,26 dès la 1re époque, puis se stabilise. Le détail (question par question, historique d'entraînement) est
+dans `evaluation/finetuning/resultats_finetuning.json`.
 
 ### Effet dans MaintiDoc
 
-Mesuré sur l'application en fonctionnement (Docker Compose, route `POST /recherche`, sur les passages indexés dans
-Qdrant) avec `python -m evaluation.scenarios --rapide`, avant et après l'ajout de la recherche hybride et du reranker :
+Mesuré sur l'application en fonctionnement (Docker Compose, route `POST /recherche`, sur les 93 morceaux des 30 documents
+indexés dans Qdrant), avec la recherche hybride et le reranker fine-tuné, par `python -m evaluation.scenarios --rapide` :
 
-| Recherche dans MaintiDoc (59 questions) | Avant (BGE-M3 seul) | Après (RRF + reranker fine-tuné) |
-|---|---|---|
-| Bonne page dans les 4 premiers résultats (Hit@4) | 97 % | **100 %** |
-| Bonne page en 1re position (Hit@1) | 85 % | **97 %** |
-| Rang moyen inverse (MRR@4) | 0,90 | **0,98** |
-| Bon type de source (texte / tableau / image) | 92 % | **95 %** |
+| Recherche dans MaintiDoc (59 questions, 30 documents) | Valeur |
+|---|---|
+| Bonne page dans les 4 premiers résultats (Hit@4) | **97 %** |
+| Bonne page en 1re position (Hit@1) | **88 %** |
+| Rang moyen inverse (MRR@4) | **0,92** |
+| Bon type de source (texte / tableau / image) | **97 %** |
 
-Les deux questions que la recherche manquait (Q14 « volume de la bâche d'aspiration », Q15 « permutation des groupes »)
-sont maintenant retrouvées : 124 scénarios rapides sur 124 réussis.
+57 questions sur 59 trouvent la bonne page dans les 4 premiers résultats. Les deux restantes (Q14 « volume de la bâche
+d'aspiration », Q49 « signification de l'alarme A05 ») sont des informations citées dans plusieurs documents : la
+recherche renvoie un autre document qui en parle, mais pas la page attendue.
 
 **Installer le modèle** : décompresser `reranker_maintidoc.zip` (téléchargé à la fin du notebook) dans `models/`,
 pour obtenir `models/reranker_maintidoc/`. Sans ce dossier, MaintiDoc fonctionne avec la fusion RRF seule.
@@ -308,7 +418,7 @@ graph TD;
 ### Le serveur MCP « maintenance » (`mcp_server/`)
 
 Serveur **FastMCP** (SDK officiel `mcp`, transport **stdio**, messages **JSON-RPC 2.0**) qui simule la GMAO de la
-station avec une base SQLite (équipements, interventions, tickets cohérents avec les 10 PDF du corpus).
+station avec une base SQLite (équipements, interventions, tickets cohérents avec les PDF du corpus).
 
 | Outil | Droit nécessaire | Rôle |
 |---|---|---|
@@ -498,9 +608,17 @@ en passant par l'API avec les comptes de démonstration, comme l'interface et le
 Pendant l'évaluation, le processeur et la mémoire de chaque conteneur sont relevés (`docker stats`).
 
 ```bash
-python -m evaluation.scenarios --rapide    # sans le modèle de langage : 124 scénarios, environ 5 min
+python -m evaluation.scenarios --rapide    # sans le modèle de langage : 124 scénarios, environ 10 min
 python -m evaluation.scenarios             # complet : 161 scénarios, environ 1 h 30 sur CPU
 ```
+
+| Évaluation | Résultat |
+|---|---|
+| Complète (161 scénarios, dont les réponses de l'agent et les tickets) | 158 / 161 réussis |
+| Rapide sur les 30 documents (124 scénarios sans modèle de langage : recherche, MCP, accès, injection, limite) | 122 / 124 réussis |
+
+Dans l'évaluation rapide, tous les scénarios d'historique, de clarification, de contrôle d'accès, d'injection de prompt
+et de limite de requêtes réussissent ; les 2 échecs sont les questions de recherche Q14 et Q49 (voir l'étape 2).
 
 Résultats : [`evaluation/rapport_scenarios.md`](evaluation/rapport_scenarios.md) (synthèse par catégorie, qualité de la
 recherche et des citations, sécurité, ressources, scénarios en échec) et `evaluation/resultats_scenarios.json`.
@@ -509,8 +627,10 @@ Les scénarios de tickets créent de vrais tickets dans la base de démonstratio
 
 ## Limites connues
 
-- Sans GPU, une description d'image prend 1 à 3 minutes et une réponse de l'agent 1 à 3 minutes.
-- Étape 3 : les conversations en attente d'approbation sont gardées en mémoire (`InMemorySaver`) : elles sont perdues si l'API redémarre. Le serveur MCP est lancé en stdio pour chaque appel (environ 1 à 2 s) ; un transport HTTP est prévu pour l'étape 4.
+- Sans GPU, une description d'image prend 1 à 3 minutes et une réponse de l'agent 2 à 4 minutes (environ 4 min en médiane lors de l'évaluation).
+- Étape 3 : les conversations en attente d'approbation sont gardées en mémoire (`InMemorySaver`) : elles sont perdues si l'API redémarre. Le serveur MCP est lancé en stdio pour chaque appel (environ 1 à 2 s) ; un transport HTTP serait une amélioration possible.
 - Garde-fou : la détection de l'injection de prompt repose sur des motifs (français et anglais) ; une attaque
   reformulée autrement peut passer, d'où les autres protections (approbation humaine, jeton signé, rôles côté serveur).
+- Base de maintenance de démonstration : elle couvre la famille des groupes de pompage (P1 à P3, M1 à M3, VF1 à VF3, C1 à C3,
+  V10, TR1, automate). Les compresseurs CA1, CA2 et le réservoir RAB1 sont couverts par les documents, pas par l'historique MCP.
 - Bot Telegram : la clé n'étant gardée qu'en mémoire, il faut refaire `/connexion` après un redémarrage du bot. Le brouillon ne se corrige pas depuis Telegram (utiliser l'interface web pour le modifier).
