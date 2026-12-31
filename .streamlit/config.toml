@@ -1,9 +1,19 @@
 [theme]
-base = "dark"
-primaryColor = "#38BDF8"
-backgroundColor = "#0A1020"
-secondaryBackgroundColor = "#111A2E"
-textColor = "#E2E8F0"
+base = "light"
+primaryColor = "#0F766E"
+backgroundColor = "#EEF4F3"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#10282B"
+font = "'Plus Jakarta Sans', sans-serif"
+baseRadius = "12px"
+
+# Barre latérale sarcelle (modèle C « Station »)
+[theme.sidebar]
+backgroundColor = "#0E3B42"
+secondaryBackgroundColor = "#134A52"
+textColor = "#E3F1EF"
+primaryColor = "#2DD4BF"
+borderColor = "#1B5A63"
 
 [client]
 toolbarMode = "minimal"

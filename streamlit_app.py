@@ -20,126 +20,107 @@ st.set_page_config(page_title="MaintiDoc", page_icon="🛠️", layout="wide",
 # ---------- Style ----------
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+/* Modèle C « Station » : menu sarcelle, contenu clair, orange pour les tickets */
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
 
 :root {
-  --bg: #0A1020; --panel: #111A2E; --panel-2: #16223B; --line: #22314F;
-  --text: #E2E8F0; --muted: #8B9BB8; --sky: #38BDF8; --amber: #FBBF24; --violet: #A78BFA;
-  --green: #34D399;
+  --bg: #EEF4F3; --panel: #FFFFFF; --panel-2: #F6FAF9; --line: #D5E6E2;
+  --text: #10282B; --muted: #48615F; --teal: #0F766E; --teal-dark: #0E3B42; --teal-soft: #E3F1EF;
+  --orange: #F97316; --orange-text: #C2410C; --green: #047857;
+  --side: #0E3B42; --side-2: #134A52; --side-text: #E3F1EF; --side-muted: #9CC9C3;
 }
-html, body, [class*="css"], .stMarkdown, p, li { font-family: 'Inter', sans-serif; }
-h1, h2, h3, .md-title { font-family: 'Space Grotesk', sans-serif !important; letter-spacing: -0.02em; }
+html, body, [class*="css"], .stMarkdown, p, li { font-family: 'Plus Jakarta Sans', sans-serif; }
+h1, h2, h3, .md-title { font-family: 'Plus Jakarta Sans', sans-serif !important; letter-spacing: -0.02em; }
 
-/* Fond "plan technique" : quadrillage léger */
-[data-testid="stAppViewContainer"] {
-  background:
-    radial-gradient(1200px 500px at 85% -10%, rgba(56,189,248,0.10), transparent 60%),
-    radial-gradient(900px 400px at -10% 110%, rgba(167,139,250,0.08), transparent 60%),
-    linear-gradient(rgba(56,189,248,0.035) 1px, transparent 1px) 0 0 / 32px 32px,
-    linear-gradient(90deg, rgba(56,189,248,0.035) 1px, transparent 1px) 0 0 / 32px 32px,
-    var(--bg);
-}
+[data-testid="stAppViewContainer"] { background: var(--bg); }
 [data-testid="stHeader"] { background: transparent; }
 .block-container { padding-top: 2rem; max-width: 1150px; }
 
 /* En-tête */
-.md-hero {
-  position: relative; padding: 28px 32px; border-radius: 20px; margin-bottom: 22px;
-  background: linear-gradient(135deg, rgba(17,26,46,0.95), rgba(22,34,59,0.85));
-  border: 1px solid var(--line); overflow: hidden;
-}
-.md-hero::before {
-  content: ""; position: absolute; inset: 0; border-radius: 20px; padding: 1px;
-  background: linear-gradient(120deg, var(--sky), transparent 35%, transparent 65%, var(--violet));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none;
-}
-.md-kicker { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sky);
-  text-transform: uppercase; letter-spacing: 0.18em; }
-.md-title { font-size: 40px; font-weight: 700; margin: 6px 0 4px; color: #F8FAFC; }
-.md-title span { background: linear-gradient(90deg, var(--sky), var(--violet));
-  -webkit-background-clip: text; background-clip: text; color: transparent; }
-.md-sub { color: var(--muted); font-size: 15px; margin-bottom: 16px; max-width: 720px; }
+.md-hero { padding: 26px 30px; border-radius: 18px; margin-bottom: 22px; background: var(--panel);
+  border: 1px solid var(--line); }
+.md-kicker { font-size: 12px; font-weight: 700; color: var(--teal); text-transform: uppercase;
+  letter-spacing: 0.14em; }
+.md-title { font-size: 38px; font-weight: 800; margin: 6px 0 4px; color: var(--text); }
+.md-title span { color: var(--teal); }
+.md-sub { color: var(--muted); font-size: 15px; margin-bottom: 16px; max-width: 720px; line-height: 1.55; }
 .md-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-.md-pill { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 5px 10px;
-  border-radius: 999px; border: 1px solid var(--line); background: rgba(10,16,32,0.6); color: #CBD5E1; }
-.md-pill b { color: var(--sky); font-weight: 500; }
+.md-pill { font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 999px;
+  background: var(--teal-soft); color: #115E59; }
+.md-pill b { color: var(--teal-dark); font-weight: 800; }
 
-/* Barre latérale */
-[data-testid="stSidebar"] { background: linear-gradient(180deg, #0D1528, #0A1020);
-  border-right: 1px solid var(--line); }
-.md-side-title { font-family: 'Space Grotesk', sans-serif; font-size: 13px; text-transform: uppercase;
-  letter-spacing: 0.14em; color: var(--muted); margin: 18px 0 10px; }
+/* Barre latérale sarcelle */
+[data-testid="stSidebar"] { background: var(--side); border-right: none; }
+.md-side-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em;
+  color: var(--side-muted); margin: 18px 0 10px; }
 .md-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.md-stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-  padding: 10px 8px; text-align: center; }
-.md-stat .n { font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; }
-.md-stat .l { font-size: 11px; color: var(--muted); }
-.md-doc { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 6px;
-  border-radius: 10px; background: var(--panel); border: 1px solid var(--line); font-size: 13px;
-  min-width: 0; }
+.md-stat { background: var(--side-2); border-radius: 14px; padding: 10px 8px; text-align: center; }
+.md-stat .n { font-size: 22px; font-weight: 800; }
+.md-stat .l { font-size: 11px; color: var(--side-muted); }
+.md-doc { display: flex; align-items: center; gap: 8px; padding: 9px 11px; margin-bottom: 6px;
+  border-radius: 12px; background: var(--side-2); font-size: 13px; color: var(--side-text); min-width: 0; }
 .md-doc span.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-testid="stPopover"] button { padding: 0.25rem 0.4rem; }
-.md-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green);
-  box-shadow: 0 0 8px var(--green); flex: none; }
+.md-dot { width: 8px; height: 8px; border-radius: 50%; background: #2DD4BF; flex: none; }
+.md-user { padding: 10px 12px; border-radius: 12px; background: var(--side-2); font-size: 13px;
+  margin-top: 6px; color: var(--side-text); }
+.md-user b { color: #5EEAD4; }
 
 /* Boutons */
-.stButton > button { border-radius: 12px; border: 1px solid var(--line); background: var(--panel);
-  color: var(--text); transition: all .15s ease; }
-.stButton > button:hover { border-color: var(--sky); color: var(--sky);
-  box-shadow: 0 0 0 3px rgba(56,189,248,0.12); }
-.stButton > button[kind="primary"] { background: linear-gradient(90deg, #0EA5E9, #8B5CF6);
-  border: none; color: white; font-weight: 600; }
+.stButton > button { border-radius: 12px; border: 1px solid #CDE3DF; background: var(--panel);
+  color: var(--text); font-weight: 600; transition: all .15s ease; }
+.stButton > button:hover { border-color: var(--teal); color: var(--teal); }
+.stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"] {
+  background: var(--orange); border: none; color: white; font-weight: 700; }
+.stButton > button[kind="primary"]:hover, [data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"]:hover {
+  background: #EA580C; color: white; }
+[data-testid="stSidebar"] .stButton > button { background: var(--side-2); color: var(--side-text); border: none; }
 
 /* Messages */
-[data-testid="stChatMessage"] { background: rgba(17,26,46,0.75); border: 1px solid var(--line);
-  border-radius: 16px; padding: 14px 18px; backdrop-filter: blur(6px); }
+[data-testid="stChatMessage"] { background: var(--panel); border: 1px solid var(--line);
+  border-radius: 18px; padding: 14px 18px; }
+[data-testid="stChatInput"] { border-radius: 18px; }
 [data-testid="stChatInput"] textarea { font-size: 15px; }
 
 /* Puces : outils, durée */
 .md-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
 .md-chip { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 4px 9px;
-  border-radius: 8px; background: rgba(56,189,248,0.10); color: var(--sky);
-  border: 1px solid rgba(56,189,248,0.25); }
-.md-chip.doc { background: rgba(167,139,250,0.10); color: var(--violet); border-color: rgba(167,139,250,0.25); }
-.md-chip.time { background: rgba(52,211,153,0.10); color: var(--green); border-color: rgba(52,211,153,0.25); }
+  border-radius: 999px; background: var(--teal-soft); color: #115E59; }
+.md-chip.doc { background: #FFF7ED; color: #9A3412; }
+.md-chip.time { background: #ECFDF5; color: var(--green); }
 
 /* Cartes de sources */
 .md-src { background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--c);
-  border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+  border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; }
 .md-src-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
 .md-num { font-family: 'JetBrains Mono', monospace; font-weight: 500; color: var(--c); }
-.md-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: var(--c);
-  background: color-mix(in srgb, var(--c) 14%, transparent); }
+.md-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; color: var(--c);
+  background: color-mix(in srgb, var(--c) 12%, white); }
 .md-meta { color: var(--muted); font-size: 12px; margin-left: auto; font-family: 'JetBrains Mono', monospace; }
 .md-bar { height: 4px; border-radius: 4px; background: var(--line); margin: 4px 0 8px; overflow: hidden; }
 .md-bar > div { height: 100%; background: var(--c); }
-.md-txt { color: #CBD5E1; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
+.md-txt { color: #334B49; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
 
-/* Trace du raisonnement de l'agent */
+/* Trace du raisonnement de l'agent (frise) */
 .md-step { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; margin-bottom: 8px;
-  border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
+  border-radius: 14px; background: var(--panel-2); border: 1px solid var(--line); }
 .md-step-n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
-  font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--bg);
-  background: linear-gradient(135deg, var(--sky), var(--violet)); }
-.md-step-tool { font-family: 'JetBrains Mono', monospace; color: var(--sky); font-size: 13px; }
-.md-step-arg { color: #CBD5E1; font-size: 13px; }
+  font-size: 12px; font-weight: 700; color: white; background: var(--teal); }
+.md-step-tool { font-family: 'JetBrains Mono', monospace; color: var(--teal); font-size: 13px; }
+.md-step-arg { color: #334B49; font-size: 13px; }
 .md-step-res { color: var(--green); font-size: 12px; font-family: 'JetBrains Mono', monospace; }
 
-/* Carte d'approbation d'un ticket (étape 3) */
-.md-ticket { background: rgba(251,191,36,0.07); border: 1px solid rgba(251,191,36,0.35);
-  border-radius: 14px; padding: 12px 16px; margin: 8px 0 10px; }
-.md-ticket-head { font-family: 'Space Grotesk', sans-serif; color: var(--amber); font-size: 15px; }
-.md-user { padding: 8px 10px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line);
-  font-size: 13px; margin-top: 6px; }
-.md-user b { color: var(--sky); }
+/* Carte d'approbation d'un ticket : orange, comme les tickets du modèle C */
+.md-ticket { background: #FFF7ED; border: 2px solid var(--orange); border-radius: 16px;
+  padding: 12px 16px; margin: 8px 0 10px; }
+.md-ticket-head { color: var(--orange-text); font-size: 14px; font-weight: 800; letter-spacing: 0.02em; }
 /* Cartes de suggestions */
 .md-empty { text-align: center; color: var(--muted); padding: 18px 0 6px; }
 </style>
 """, unsafe_allow_html=True)
 
 ALL_DOCS = "Tous les documents"
-TYPE_COLORS = {"texte": "#38BDF8", "tableau": "#FBBF24", "image": "#A78BFA"}
+TYPE_COLORS = {"texte": "#0F766E", "tableau": "#C2410C", "image": "#6D28D9"}
 SUGGESTIONS = [
     "Quel est le débit nominal de la pompe HM-160 ?",
     "Que faire si les vibrations dépassent 7,1 mm/s ?",
@@ -203,13 +184,13 @@ with st.sidebar:
         t = stats["types"]
         st.markdown(f"""
         <div class="md-stats">
-          <div class="md-stat"><div class="n" style="color:#38BDF8">{t.get('texte', 0)}</div><div class="l">passages</div></div>
-          <div class="md-stat"><div class="n" style="color:#FBBF24">{t.get('tableau', 0)}</div><div class="l">tableaux</div></div>
-          <div class="md-stat"><div class="n" style="color:#A78BFA">{t.get('image', 0)}</div><div class="l">images</div></div>
+          <div class="md-stat"><div class="n" style="color:#5EEAD4">{t.get('texte', 0)}</div><div class="l">passages</div></div>
+          <div class="md-stat"><div class="n" style="color:#FDBA74">{t.get('tableau', 0)}</div><div class="l">tableaux</div></div>
+          <div class="md-stat"><div class="n" style="color:#C4B5FD">{t.get('image', 0)}</div><div class="l">images</div></div>
         </div>""", unsafe_allow_html=True)
         st.markdown('<div class="md-side-title">Document utilisé pour répondre</div>',
                     unsafe_allow_html=True)
-        options = stats["sources"] + ([ALL_DOCS] if len(stats["sources"]) > 1 else [])
+        options = ([ALL_DOCS] if len(stats["sources"]) > 1 else []) + stats["sources"]  # tous par défaut
         if "next_doc" in st.session_state:  # document qui vient d'être indexé
             st.session_state.doc_choice = st.session_state.pop("next_doc")
         if options:
@@ -248,7 +229,7 @@ if "messages" not in st.session_state:
 
 
 def source_card(s: dict) -> str:
-    color = TYPE_COLORS.get(s["type"], "#38BDF8")
+    color = TYPE_COLORS.get(s["type"], "#0F766E")
     width = max(4, min(100, int(s["score"] * 100)))
     text = html.escape(s["text"][:420] + ("…" if len(s["text"]) > 420 else ""))
     return f"""
@@ -267,7 +248,7 @@ def source_card(s: dict) -> str:
 def show_details(msg: dict) -> None:
     """Sous une réponse : outils choisis, durée, images d'origine et sources."""
     chips = ""
-    if msg.get("doc"):
+    if msg.get("doc") and msg.get("sources"):  # seulement si la réponse vient vraiment des documents
         chips += f'<span class="md-chip doc">📄 {html.escape(msg["doc"])}</span>'
     chips += "".join(f'<span class="md-chip">🔧 {html.escape(t)}</span>' for t in msg.get("tools", []))
     if msg.get("seconds") is not None:
